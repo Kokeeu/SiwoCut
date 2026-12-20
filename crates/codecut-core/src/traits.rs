@@ -62,6 +62,12 @@ pub struct MediaProbeInfo {
     pub bitrate: u32,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct ExportDurations {
+    pub video: f64,
+    pub audio: f64,
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LoudnessMeasurement {
@@ -125,6 +131,8 @@ pub struct JsRuntimeInfo {
 #[async_trait]
 pub trait MediaEngine: Send + Sync {
     async fn probe(&self, path: &UserMediaPath) -> Result<MediaProbeInfo, CoreError>;
+
+    async fn probe_export(&self, path: &Path) -> Result<ExportDurations, CoreError>;
 
     async fn run_ffmpeg(
         &self,

@@ -441,20 +441,21 @@ jobs:
 
           ### Novedades
 
-          - En Android puedes bloquear la pantalla o cambiar de aplicación cuando aparezca la notificación de progreso. Funciona en todas las resoluciones. Mantén el editor abierto durante la preparación.
-          - La notificación muestra el porcentaje con una barra ASCII como `[####------] 40%`. Tócala para volver al editor. SiwoCut avisa cuando el MP4 está guardado en `Movies/SiwoCut/`.
-          - Las exportaciones a 2160 × 3840 y 2304 × 4096 pausan la vista previa y procesan hasta dos clips a la vez para reducir el consumo de memoria. Los proyectos con varios tramos requieren espacio temporal adicional.
-          - Se corrigió la detección del codificador de Android y se añadieron mensajes para errores de memoria y espacio disponible.
+          - Se corrigió un fallo que podía cortar el MP4 antes del último clip cuando había varios fundidos seguidos.
+          - Antes de mostrar el 100 %, SiwoCut comprueba la duración del video y del audio. Si falta una parte, avisa y evita guardar el archivo incompleto.
+          - En escritorio se ajustó el uso del procesador y se evitó codificar copias adicionales de los clips en 2160 × 3840 y 2304 × 4096. La aceleración por hardware sigue siendo opcional.
+
+          Para probar la versión, exporta un proyecto con tres clips y dos fundidos. Comprueba que el último clip se vea y se escuche hasta el final y compara la duración del MP4 con la línea de tiempo.
 
           Verifica las descargas con `SHA256SUMS.txt`. SiwoCut se distribuye bajo licencia **GPL-3.0-only**. Los binarios incluidos conservan sus licencias originales.
           EOF
 
-          if [[ "$GITHUB_EVENT_NAME" == "push" && "$GITHUB_REF" == "refs/tags/v0.20.5" ]]; then
+          if [[ "$GITHUB_EVENT_NAME" == "push" && "$GITHUB_REF" == "refs/tags/v0.20.6-beta.1" ]]; then
             test -s release-assets/siwocut-android-arm64-release-signed.apk
             (cd release-assets && sha256sum --check SHA256SUMS.txt)
             gh release create "$TAG_NAME" release-assets/* \
-              --verify-tag --latest \
-              --title "SiwoCut 9:16 ${TAG_NAME}" \
+              --verify-tag --prerelease --latest=false \
+              --title "SiwoCut 9:16 ${TAG_NAME} · Versión de prueba" \
               --notes-file "$NOTES_FILE"
           elif gh release view "$TAG_NAME" >/dev/null 2>&1; then
             gh release upload "$TAG_NAME" release-assets/* --clobber

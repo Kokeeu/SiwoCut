@@ -23,8 +23,9 @@ use codecut_core::error::CoreError;
 use codecut_core::model::export::VideoEncoder;
 use codecut_core::temp::UserMediaPath;
 use codecut_core::traits::{
-    BinaryResolver, CancellationFlag, DownloaderEngine, JsRuntimeInfo, JsRuntimeKind, LogCallback,
-    LoudnessMeasurement, MediaEngine, MediaProbeInfo, ProgressCallback, YoutubeHealthInfo,
+    BinaryResolver, CancellationFlag, DownloaderEngine, ExportDurations, JsRuntimeInfo,
+    JsRuntimeKind, LogCallback, LoudnessMeasurement, MediaEngine, MediaProbeInfo, ProgressCallback,
+    YoutubeHealthInfo,
 };
 
 use gpu::GpuCache;
@@ -293,6 +294,10 @@ impl CliEngine {
 impl MediaEngine for CliEngine {
     async fn probe(&self, path: &UserMediaPath) -> Result<MediaProbeInfo, CoreError> {
         probe::probe_media(&self.resolver, &self.probe_cache, path).await
+    }
+
+    async fn probe_export(&self, path: &Path) -> Result<ExportDurations, CoreError> {
+        probe::probe_export(&self.resolver, path).await
     }
 
     async fn run_ffmpeg(

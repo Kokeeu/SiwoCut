@@ -6,6 +6,14 @@ use crate::pipeline::hw_filters::HardwareFilterPlan;
 
 pub const MEDIACODEC_PIXEL_FORMAT: &str = "nv12";
 
+pub const fn encoder_input_pixel_format(encoder: VideoEncoder) -> &'static str {
+    match encoder {
+        VideoEncoder::MediaCodec => MEDIACODEC_PIXEL_FORMAT,
+        VideoEncoder::Qsv => "nv12",
+        _ => "yuv420p",
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RenderMode {
     Standard(usize),
@@ -35,11 +43,11 @@ pub struct CacheOutputSpec {
 }
 
 pub fn worker_threads_for(cpu_count: usize) -> usize {
-    (cpu_count / 2).max(2)
+    (cpu_count - cpu_count.div_ceil(4)).max(2)
 }
 
 pub fn mobile_worker_threads_for(cpu_count: usize) -> usize {
-    worker_threads_for(cpu_count).min(4)
+    (cpu_count / 2).clamp(2, 4)
 }
 
 fn to_args(items: &[&str]) -> Vec<String> {
@@ -316,17 +324,9 @@ pub(crate) fn build_render_args(
     }
     if hw_plan.emit_software_pix_fmt() {
         args.push("-pix_fmt".to_string());
-        let format = if encoding.encoder() == VideoEncoder::MediaCodec {
-            MEDIACODEC_PIXEL_FORMAT
-        } else {
-            "yuv420p"
-        };
-        args.push(format.to_string());
+        args.push(encoder_input_pixel_format(encoding.encoder()).to_string());
     }
     args.extend(to_args(&["-max_muxing_queue_size", "1024"]));
-    if !segment {
-        args.push("-shortest".to_string());
-    }
     args.push(output_path.to_string_lossy().into_owned());
 
     for cache_out in cache_outputs {

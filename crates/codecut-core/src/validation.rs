@@ -13,7 +13,7 @@ use crate::model::clip::ClipExport;
 use crate::model::export::{ExportConfigRaw, MetaExport};
 use crate::model::speed::Speed;
 use crate::model::transition::TransitionSpec;
-use crate::traits::MediaProbeInfo;
+use crate::traits::{ExportDurations, MediaProbeInfo};
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -32,6 +32,28 @@ pub struct ValidatedExportRequest {
     pub transitions: BTreeMap<String, TransitionSpec>,
     pub meta: MetaExport,
     pub export_config: ExportConfigRaw,
+}
+
+pub(crate) fn validate_export_durations(
+    actual: ExportDurations,
+    expected: f64,
+    fps: u32,
+) -> Result<(), CoreError> {
+    // El último fotograma y el último paquete AAC se redondean por separado.
+    let video_margin = 2.0 / f64::from(fps);
+    let audio_margin = 2.0 * 1024.0 / f64::from(crate::constants::AUDIO_RATE);
+    let complete = |duration: f64, margin: f64| {
+        duration.is_finite() && duration > 0.0 && duration + margin >= expected
+    };
+    if complete(actual.video, video_margin) && complete(actual.audio, audio_margin) {
+        Ok(())
+    } else {
+        Err(CoreError::IncompleteExport {
+            expected,
+            video: actual.video,
+            audio: actual.audio,
+        })
+    }
 }
 
 fn js_number_display(value: Option<f64>) -> String {

@@ -407,7 +407,11 @@ pub async fn start_export_command(
     )
     .map_err(crate::errors::core_error)?;
 
-    let detected_gpu = state.engine.detected_gpu().await;
+    let detected_gpu = if validated.export_config.hardware_acceleration {
+        state.engine.detected_gpu().await
+    } else {
+        None
+    };
 
     #[cfg(target_os = "android")]
     let session = crate::android_export::AndroidExport::begin(

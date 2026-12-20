@@ -28,7 +28,9 @@ use crate::pipeline::{
 use crate::queue::JobQueue;
 use crate::temp::{ManagedTempDir, UserMediaPath};
 use crate::traits::{CancellationFlag, LogCallback, MediaEngine, ProgressCallback};
-use crate::validation::{validate_clips_against_probes, ValidatedExportRequest};
+use crate::validation::{
+    validate_clips_against_probes, validate_export_durations, ValidatedExportRequest,
+};
 
 #[derive(Debug, Clone)]
 pub struct ExportInputs {
@@ -184,6 +186,16 @@ fn resource_error_message(lowered: &str) -> Option<&'static str> {
 }
 
 pub fn format_public_export_error(error: &CoreError) -> String {
+    if let CoreError::IncompleteExport {
+        expected,
+        video,
+        audio,
+    } = error
+    {
+        return format!(
+            "La exportación quedó incompleta. Se esperaban {expected:.2} s y se obtuvieron {video:.2} s de video y {audio:.2} s de audio. No se guardó el MP4."
+        );
+    }
     let message = error.to_string();
     let lowered = message.to_lowercase();
     if matches!(error, CoreError::Cancelled) || lowered.contains("cancelled") {
@@ -351,6 +363,7 @@ async fn run_attempt<E: MediaEngine>(
 
 struct QueuedExport<'a, E> {
     engine: &'a E,
+    queue: &'a JobQueue,
     jobs: &'a JobManager,
     temp_root: &'a Path,
     temp_dir: &'a ManagedTempDir,
@@ -450,7 +463,9 @@ impl<E: MediaEngine> QueuedExport<'_, E> {
         let mut cached_clip_paths: BTreeMap<usize, PathBuf> = BTreeMap::new();
         let mut capture_targets: Vec<(usize, String, PathBuf)> = Vec::new();
         let mut scheduled_keys: BTreeSet<String> = BTreeSet::new();
-        let allow_capture = self.clips.len() <= MAX_NEW_CACHED_CLIPS_PER_EXPORT;
+        // Cada captura añade otro codificador x264 a resolución completa.
+        let allow_capture =
+            self.encoding.width < 2160 && self.clips.len() <= MAX_NEW_CACHED_CLIPS_PER_EXPORT;
 
         for (i, clip) in self.clips.iter().enumerate() {
             let source_path = self.pipeline_inputs.input_paths.get(i);
@@ -699,6 +714,24 @@ impl<E: MediaEngine> QueuedExport<'_, E> {
         cache_plan: &AttemptCachePlan,
         normalized_gain_db_by_clip: &[Option<f64>],
     ) -> Result<(), CoreError> {
+        self.render(encoding, cache_plan, normalized_gain_db_by_clip)
+            .await?;
+        self.cancel.ensure_not_cancelled()?;
+        let durations = self.engine.probe_export(self.output_path).await?;
+        self.cancel.ensure_not_cancelled()?;
+        validate_export_durations(
+            durations,
+            resolved_total_duration(self.clips, self.transitions),
+            encoding.fps.value(),
+        )
+    }
+
+    async fn render(
+        &self,
+        encoding: &EncodingSettings,
+        cache_plan: &AttemptCachePlan,
+        normalized_gain_db_by_clip: &[Option<f64>],
+    ) -> Result<(), CoreError> {
         let cpu_count = available_parallelism_count();
         let mode = if self.engine.prefers_mobile_profile() && encoding.width >= 2160 {
             let segments = plan_segments(self.clips, self.transitions);
@@ -711,7 +744,12 @@ impl<E: MediaEngine> QueuedExport<'_, E> {
         } else if self.engine.prefers_mobile_profile() {
             RenderMode::Standard(mobile_worker_threads_for(cpu_count))
         } else {
-            RenderMode::Standard(worker_threads_for(cpu_count))
+            let queue = self.queue.status().await;
+            let active = queue
+                .max_concurrent
+                .saturating_sub(queue.available_permits)
+                .max(1);
+            RenderMode::Standard(worker_threads_for(cpu_count / active))
         };
         run_attempt(
             self.engine,
@@ -953,6 +991,11 @@ pub async fn start_export<E: MediaEngine + 'static>(
         let progress_jobs = Arc::clone(&task_jobs);
         let progress_id = task_job_id.clone();
         let on_progress: ProgressCallback = Arc::new(move |progress: f64| {
+            // Solo complete_ready confirma el MP4 después de comprobar ambas pistas.
+            if progress >= 1.0 {
+                return;
+            }
+            let progress = progress.min(0.99);
             let jobs_ref = Arc::clone(&progress_jobs);
             let id_ref = progress_id.clone();
             tokio::spawn(async move {
@@ -970,6 +1013,7 @@ pub async fn start_export<E: MediaEngine + 'static>(
 
         let queued = QueuedExport {
             engine: engine.as_ref(),
+            queue: task_queue.as_ref(),
             jobs: task_jobs.as_ref(),
             temp_root: &temp_root_owned,
             temp_dir: task_temp_dir.as_ref(),

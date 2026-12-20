@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use codecut_core::error::CoreError;
 use codecut_core::temp::UserMediaPath;
-use codecut_core::traits::{parse_frame_rate, BinaryResolver, MediaProbeInfo};
+use codecut_core::traits::{parse_frame_rate, BinaryResolver, ExportDurations, MediaProbeInfo};
 use serde::Deserialize;
 
 use crate::process::run_capture;
@@ -88,6 +88,7 @@ struct FfprobeOutput {
 #[derive(Debug, Deserialize)]
 struct ProbeStream {
     codec_type: Option<String>,
+    duration: Option<String>,
     codec_name: Option<String>,
     width: Option<u32>,
     height: Option<u32>,
@@ -181,6 +182,36 @@ pub async fn probe_media(
     if let Some(cached) = cache.get(&key) {
         return Ok(cached);
     }
+    let parsed = read_metadata(resolver, path.path()).await?;
+    let info = media_probe_from_ffprobe(&parsed);
+    cache.insert(key, info.clone());
+    Ok(info)
+}
+
+pub async fn probe_export(
+    resolver: &AndroidBinaryResolver,
+    path: &Path,
+) -> Result<ExportDurations, CoreError> {
+    let parsed = read_metadata(resolver, path).await?;
+    let duration = |kind: &str| {
+        parse_f64(
+            parsed
+                .streams
+                .iter()
+                .find(|stream| stream.codec_type.as_deref() == Some(kind))
+                .and_then(|stream| stream.duration.as_ref()),
+        )
+    };
+    Ok(ExportDurations {
+        video: duration("video"),
+        audio: duration("audio"),
+    })
+}
+
+async fn read_metadata(
+    resolver: &AndroidBinaryResolver,
+    path: &Path,
+) -> Result<FfprobeOutput, CoreError> {
     let ffprobe = resolver.ffprobe_path()?;
     let args = vec![
         "-v".to_string(),
@@ -189,7 +220,7 @@ pub async fn probe_media(
         "json".to_string(),
         "-show_format".to_string(),
         "-show_streams".to_string(),
-        path.path().to_string_lossy().into_owned(),
+        path.to_string_lossy().into_owned(),
     ];
     let output = run_capture(&ffprobe, &args, PROBE_TIMEOUT).await?;
     if !output.success {
@@ -197,9 +228,6 @@ pub async fn probe_media(
             "FFprobe could not read the media file.",
         ));
     }
-    let parsed: FfprobeOutput = serde_json::from_str(&output.stdout)
-        .map_err(|_| CoreError::internal("FFprobe returned invalid metadata."))?;
-    let info = media_probe_from_ffprobe(&parsed);
-    cache.insert(key, info.clone());
-    Ok(info)
+    serde_json::from_str(&output.stdout)
+        .map_err(|_| CoreError::internal("FFprobe returned invalid metadata."))
 }

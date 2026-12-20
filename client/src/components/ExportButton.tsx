@@ -107,7 +107,7 @@ export default function ExportButton({
 }: ExportButtonProps) {
   const isMobileVariant = variant === 'mobile';
   const [showSettings, setShowSettings] = useState(false);
-  const [gpuEncoder, setGpuEncoder] = useState<GpuEncoderInfo | null>(null);
+  const [gpuEncoder, setGpuEncoder] = useState<GpuEncoderInfo | null | undefined>(cachedGpuEncoder);
   const containerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -122,6 +122,7 @@ export default function ExportButton({
   const disabled = clips.length === 0 || files.length === 0;
   const config = exportConfig || DEFAULT_EXPORT_CONFIG;
   const isAndroid = backend.capabilities.platform === 'android';
+  const preferredGpu = config.hardwareAcceleration ? gpuEncoder : null;
   const { status, error, progress, start, cancel: cancelExport, fail, clearError } = exportJob;
   const encodingSummary = getExportEncodingSummary(config);
   const progressLabel = formatProgress(progress);
@@ -264,9 +265,12 @@ export default function ExportButton({
         </select>
         <details className="mt-1.5 text-xs leading-relaxed text-ink-muted">
           <summary className="cursor-pointer py-1 focus-ring">Hasta {encodingSummary.maxMegabytesPerMinute} MB por minuto aprox.</summary>
-          H.264 VBR · CRF {encodingSummary.crf} · hasta {encodingSummary.maxVideoBitrateMbps} Mbps · AAC {encodingSummary.audioBitrateKbps} kbps
+          H.264 · {preferredGpu ? preferredGpu.label : `CPU · CRF ${encodingSummary.crf}`} · hasta {encodingSummary.maxVideoBitrateMbps} Mbps · AAC {encodingSummary.audioBitrateKbps} kbps
         </details>
-        {encodingSummary.width >= 2160 && (
+        {!isAndroid && gpuEncoder === undefined && (
+          <div role="status" className="mt-2 text-xs text-ink-muted">Buscando aceleración GPU…</div>
+        )}
+        {encodingSummary.width >= 2160 && (isAndroid || gpuEncoder === null) && (
           <div className="mt-1.5 px-2 py-1 rounded-md border border-flare/25 bg-flare/[0.08] text-xs leading-relaxed text-flare-soft">
             Exportar 4K exige más CPU. Usa 1080p en calidad alta para obtener antes un archivo listo para TikTok.
           </div>
@@ -276,7 +280,10 @@ export default function ExportButton({
             <input type="checkbox" checked={Boolean(config.hardwareAcceleration)} onChange={(e) => updateConfig({ hardwareAcceleration: e.target.checked })} className="mt-0.5 shrink-0" />
             <div className="min-w-0">
               <div className="text-xs font-semibold text-ink leading-tight">Aceleración GPU ({gpuEncoder.label})</div>
-              <div className="text-xs text-ink-muted leading-snug mt-0.5">Si falla, la exportación continuará con la CPU.</div>
+              <div className="text-xs text-ink-muted leading-snug mt-0.5">
+                {!isAndroid && !config.hardwareAcceleration && 'Puede reducir el tiempo de exportación. '}
+                Si falla, se reintentará con la CPU.
+              </div>
             </div>
           </label>
         )}

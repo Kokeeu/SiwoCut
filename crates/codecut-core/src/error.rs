@@ -9,6 +9,13 @@ pub enum CoreError {
     #[error("Export cancelled")]
     Cancelled,
 
+    #[error("Incomplete export (expected {expected:.3}s, video {video:.3}s, audio {audio:.3}s)")]
+    IncompleteExport {
+        expected: f64,
+        video: f64,
+        audio: f64,
+    },
+
     #[error("{message}")]
     DownloadFailed { message: String },
 

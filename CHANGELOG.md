@@ -2,6 +2,12 @@
 
 Consulta los [instaladores y las notas de cada versión](https://github.com/Kokeeu/SiwoCut/releases) o vuelve al [inicio](README.md).
 
+## [v0.20.6-beta.1](https://github.com/Kokeeu/SiwoCut/releases/tag/v0.20.6-beta.1) · Prueba de exportación con fundidos y rendimiento en 4K
+
+- Se corrigió un fallo que podía cortar el MP4 antes del último clip cuando había varios fundidos seguidos.
+- Antes de mostrar el 100 %, SiwoCut comprueba la duración del video y del audio. Si falta una parte, avisa y evita guardar el archivo incompleto.
+- En escritorio se ajustó el uso del procesador y se evitó codificar copias adicionales de los clips en 2160 × 3840 y 2304 × 4096. La aceleración por hardware sigue siendo opcional.
+
 ## [v0.20.5](https://github.com/Kokeeu/SiwoCut/releases/tag/v0.20.5) · Exportación con la pantalla apagada y mejoras de 4K
 
 - En Android puedes bloquear la pantalla o cambiar de aplicación cuando aparezca la notificación de progreso. Funciona en todas las resoluciones. Mantén el editor abierto durante la preparación.

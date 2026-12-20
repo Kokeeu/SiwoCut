@@ -89,7 +89,9 @@ Al iniciar, SiwoCut ofrece recuperar el último autoguardado disponible. Al abri
 
 En **Exportar**, TikTok y Reels parten de 1080 × 1920 a 30 fps. Shorts usa la misma resolución a 60 fps. Los tres ajustes usan calidad alta. En **Personalizado** puedes elegir 24, 30 o 60 fps y resoluciones de 720 × 1280, 1080 × 1920, 1440 × 2560, 2160 × 3840 o 2304 × 4096.
 
-SiwoCut genera un MP4 con video H.264 y audio AAC estéreo a 48 kHz mediante FFmpeg. La aceleración por hardware depende del equipo. Si el codificador de hardware falla, el motor puede usar `libx264`.
+SiwoCut genera un MP4 con video H.264 y audio AAC estéreo a 48 kHz mediante FFmpeg. Antes de ofrecer el archivo para guardar, comprueba que ambas pistas lleguen al final del proyecto.
+
+En escritorio, si aparece **Aceleración GPU**, puedes activarla para reducir el tiempo de exportación. Se mantienen la resolución y los fps. La compresión y el tamaño del MP4 pueden variar según el codificador. Si la GPU falla, SiwoCut vuelve a intentarlo con la CPU.
 
 En Android, pulsa **Iniciar exportación** y busca el resultado en la galería o en `Movies/SiwoCut/`. En escritorio elige la ubicación del MP4 al terminar.
 

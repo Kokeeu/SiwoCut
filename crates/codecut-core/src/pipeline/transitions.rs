@@ -1,7 +1,37 @@
 use std::collections::BTreeMap;
 
+use crate::constants::AUDIO_RATE;
 use crate::model::clip::ClipExport;
 use crate::model::transition::{resolve_all_xfades, TransitionSpec};
+
+// Con salidas de caché la segunda entrada puede llegar a EOF antes del
+// fundido. En FFmpeg 7.1 eso puede cerrar acrossfade con audio pendiente.
+fn group_audio_filter(
+    audio: &str,
+    start: f64,
+    end: f64,
+    previous_end: f64,
+    next_start: f64,
+) -> String {
+    let sample_at = |seconds: f64| (seconds * f64::from(AUDIO_RATE)).round() as i64;
+    let first = sample_at(start);
+    let last = sample_at(end);
+    let samples = (last - first).max(1);
+    let fade_in = sample_at(previous_end) - first;
+    let fade_out = last - sample_at(next_start);
+    let mut chain = format!("[{audio}]atrim=end_sample={samples},asettb=1/{AUDIO_RATE},asetpts=N");
+    if fade_in > 0 {
+        chain.push_str(&format!(",afade=t=in:ss=0:ns={fade_in}:c=tri"));
+    }
+    if fade_out > 0 {
+        let fade_start = samples - fade_out;
+        chain.push_str(&format!(",afade=t=out:ss={fade_start}:ns={fade_out}:c=tri"));
+    }
+    if first > 0 {
+        chain.push_str(&format!(",adelay={first}S:all=1"));
+    }
+    chain
+}
 
 pub fn append_transition_graph(
     filters: &mut Vec<String>,
@@ -50,56 +80,59 @@ pub fn append_transition_graph(
         }
     }
 
-    let mut cur_v = group_labels[0].0.clone();
-    let mut cur_a = group_labels[0].1.clone();
-    let mut cum_duration = 0.0f64;
+    if groups.len() == 1 {
+        let (video, audio) = &group_labels[0];
+        filters.push(format!("[{video}]null[vc]"));
+        filters.push(format!("[{audio}]anull[ac]"));
+        return;
+    }
 
-    for g in 0..groups.len().saturating_sub(1) {
-        let indices = &groups[g];
-        let link = &links[indices[indices.len() - 1]];
+    let mut audio_inputs = String::new();
+    let mut cur_v = "xf0a".to_string();
+    filters.push(format!(
+        "[{}]settb=AVTB,fps={output_fps},format=yuv420p,setsar=1[{cur_v}]",
+        group_labels[0].0
+    ));
+    let mut start = 0.0;
+    let mut previous_end = 0.0;
+    for (g, indices) in groups.iter().enumerate() {
+        let link = links.get(indices[indices.len() - 1]);
         let group_duration: f64 = indices
             .iter()
             .map(|idx| clip_durations.get(*idx).copied().unwrap_or(0.0))
             .sum();
-        let next_v = group_labels[g + 1].0.clone();
-        let next_a = group_labels[g + 1].1.clone();
+        let end = start + group_duration;
+        let dur = link.map_or(0.0, |link| link.duration);
+        let offset = (end - dur).max(0.0);
+        let chain = group_audio_filter(&group_labels[g].1, start, end, previous_end, offset);
+        filters.push(format!("{chain}[ga{g}]"));
+        audio_inputs.push_str(&format!("[ga{g}]"));
+        previous_end = end;
+        start = offset;
+
+        let Some(transition_type) = link.and_then(|link| link.transition_type) else {
+            break;
+        };
+        let next_v = &group_labels[g + 1].0;
         let is_last = g == groups.len() - 2;
         let v_label = if is_last {
             "vc".to_string()
         } else {
             format!("gv{g}")
         };
-        let a_label = if is_last {
-            "ac".to_string()
-        } else {
-            format!("ga{g}")
-        };
-        let dur = link.duration;
-        let offset = (cum_duration + group_duration - dur).max(0.0);
-        let xf_a = format!("xf{g}a");
         let xf_b = format!("xf{g}b");
-        filters.push(format!(
-            "[{cur_v}]settb=AVTB,fps={output_fps},format=yuv420p,setsar=1[{xf_a}]"
-        ));
         filters.push(format!(
             "[{next_v}]settb=AVTB,fps={output_fps},format=yuv420p,setsar=1[{xf_b}]"
         ));
-        if let Some(transition_type) = link.transition_type {
-            filters.push(format!(
-                "[{xf_a}][{xf_b}]xfade=transition={}:duration={dur:.3}:offset={offset:.3}[{v_label}]",
-                transition_type.ffmpeg_name()
-            ));
-        }
+        // xfade conserva la base de tiempo y los fps para el siguiente enlace.
         filters.push(format!(
-            "[{cur_a}][{next_a}]acrossfade=d={dur:.3}:c1=tri:c2=tri[{a_label}]"
+            "[{cur_v}][{xf_b}]xfade=transition={}:duration={dur:.3}:offset={offset:.3}[{v_label}]",
+            transition_type.ffmpeg_name()
         ));
         cur_v = v_label;
-        cur_a = a_label;
-        cum_duration += group_duration - dur;
     }
-
-    if groups.len() == 1 {
-        filters.push(format!("[{cur_v}]null[vc]"));
-        filters.push(format!("[{cur_a}]anull[ac]"));
-    }
+    filters.push(format!(
+        "{audio_inputs}amix=inputs={}:duration=longest:dropout_transition=0:normalize=0,asetpts=N/SR/TB[ac]",
+        groups.len()
+    ));
 }

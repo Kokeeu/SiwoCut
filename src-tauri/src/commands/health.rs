@@ -43,26 +43,18 @@ fn gpu_label(encoder: codecut_core::model::export::VideoEncoder) -> &'static str
 pub async fn get_health(state: State<'_, AppState>) -> Result<HealthResponse, String> {
     state.ensure_android_runtime().await;
     let ffmpeg_available = state.engine.resolver().ffmpeg_path().is_ok();
-    let gpu_encoder = state
-        .engine
-        .detected_gpu()
-        .await
-        .map(|encoder| GpuEncoderDto {
-            encoder: encoder.ffmpeg_name().to_string(),
-            label: gpu_label(encoder).to_string(),
-        });
     #[cfg(not(target_os = "android"))]
-    let youtube = state
-        .engine
-        .health()
-        .await
-        .unwrap_or_else(|_| YoutubeHealthInfo {
-            available: false,
-            version: None,
-            error: Some("yt-dlp no está disponible.".to_string()),
-            js_runtime: None,
-            warning: None,
-        });
+    let (detected_gpu, youtube) = tokio::join!(state.engine.detected_gpu(), state.engine.health());
+    #[cfg(not(target_os = "android"))]
+    let youtube = youtube.unwrap_or_else(|_| YoutubeHealthInfo {
+        available: false,
+        version: None,
+        error: Some("yt-dlp no está disponible.".to_string()),
+        js_runtime: None,
+        warning: None,
+    });
+    #[cfg(target_os = "android")]
+    let detected_gpu = state.engine.detected_gpu().await;
     #[cfg(target_os = "android")]
     let youtube = YoutubeHealthInfo {
         available: false,
@@ -71,6 +63,10 @@ pub async fn get_health(state: State<'_, AppState>) -> Result<HealthResponse, St
         js_runtime: None,
         warning: None,
     };
+    let gpu_encoder = detected_gpu.map(|encoder| GpuEncoderDto {
+        encoder: encoder.ffmpeg_name().to_string(),
+        label: gpu_label(encoder).to_string(),
+    });
     Ok(HealthResponse {
         ok: true,
         ffmpeg_available,

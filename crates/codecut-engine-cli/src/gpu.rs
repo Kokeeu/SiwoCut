@@ -1,9 +1,10 @@
 use std::path::Path;
-use std::sync::Mutex;
 use std::time::Duration;
 
 use codecut_core::model::export::VideoEncoder;
+use codecut_core::pipeline::args::encoder_input_pixel_format;
 use codecut_core::pipeline::hw_filters::DEFAULT_VAAPI_DEVICE;
+use tokio::sync::Mutex;
 
 use crate::process::run_capture;
 
@@ -16,23 +17,7 @@ pub struct GpuCache {
 
 impl GpuCache {
     pub fn new() -> Self {
-        Self {
-            state: Mutex::new(None),
-        }
-    }
-
-    fn get(&self) -> Option<Option<VideoEncoder>> {
-        match self.state.lock() {
-            Ok(guard) => *guard,
-            Err(poisoned) => *poisoned.into_inner(),
-        }
-    }
-
-    fn set(&self, value: Option<VideoEncoder>) {
-        match self.state.lock() {
-            Ok(mut guard) => *guard = Some(value),
-            Err(poisoned) => *poisoned.into_inner() = Some(value),
-        }
+        Self::default()
     }
 }
 
@@ -87,7 +72,7 @@ fn smoke_args(encoder: VideoEncoder) -> Vec<String> {
         "-c:v".to_string(),
         name,
         "-pix_fmt".to_string(),
-        "yuv420p".to_string(),
+        encoder_input_pixel_format(encoder).to_string(),
         "-f".to_string(),
         "null".to_string(),
         "-".to_string(),
@@ -95,7 +80,9 @@ fn smoke_args(encoder: VideoEncoder) -> Vec<String> {
 }
 
 pub async fn probe_gpu_encoder(ffmpeg_path: &Path, cache: &GpuCache) -> Option<VideoEncoder> {
-    if let Some(cached) = cache.get() {
+    // El panel de ajustes y el primer export pueden solicitar la detección a la vez.
+    let mut state = cache.state.lock().await;
+    if let Some(cached) = *state {
         return cached;
     }
     let listed = run_capture(
@@ -120,11 +107,11 @@ pub async fn probe_gpu_encoder(ffmpeg_path: &Path, cache: &GpuCache) -> Option<V
                     label,
                     "Hardware H.264 encoder available"
                 );
-                cache.set(Some(encoder));
+                *state = Some(Some(encoder));
                 return Some(encoder);
             }
         }
     }
-    cache.set(None);
+    *state = Some(None);
     None
 }

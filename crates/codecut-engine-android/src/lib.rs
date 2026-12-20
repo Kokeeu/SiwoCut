@@ -15,7 +15,7 @@ pub mod process;
 pub mod runner;
 pub mod waveform;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 
 use async_trait::async_trait;
@@ -23,8 +23,8 @@ use codecut_core::error::CoreError;
 use codecut_core::model::export::VideoEncoder;
 use codecut_core::temp::UserMediaPath;
 use codecut_core::traits::{
-    BinaryResolver, CancellationFlag, JsRuntimeInfo, LogCallback, LoudnessMeasurement, MediaEngine,
-    MediaProbeInfo, ProgressCallback,
+    BinaryResolver, CancellationFlag, ExportDurations, JsRuntimeInfo, LogCallback,
+    LoudnessMeasurement, MediaEngine, MediaProbeInfo, ProgressCallback,
 };
 
 use mediacodec::MediaCodecCache;
@@ -254,6 +254,10 @@ impl AndroidEngine {
 impl MediaEngine for AndroidEngine {
     async fn probe(&self, path: &UserMediaPath) -> Result<MediaProbeInfo, CoreError> {
         probe::probe_media(&self.resolver, &self.probe_cache, path).await
+    }
+
+    async fn probe_export(&self, path: &Path) -> Result<ExportDurations, CoreError> {
+        probe::probe_export(&self.resolver, path).await
     }
 
     async fn run_ffmpeg(

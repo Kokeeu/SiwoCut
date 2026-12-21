@@ -1,8 +1,11 @@
 import { sanitizeTimelinePrefs, type TimelinePrefs } from './timelineTools.ts';
 
 export const WORKSPACE_LAYOUT_STORAGE_KEY = 'codecut-workspace-layout-v1';
+export const PREVIEW_QUALITIES = [25, 50, 75, 100] as const;
+export type PreviewQuality = typeof PREVIEW_QUALITIES[number];
 
 export interface WorkspaceLayout {
+  previewQuality: PreviewQuality;
   leftWidth: number;
   rightWidth: number;
   timelineHeight: number;
@@ -15,6 +18,7 @@ export interface WorkspaceLayout {
 export type WorkspaceLayoutDimension = 'leftWidth' | 'rightWidth' | 'timelineHeight' | 'mobileTimelinePercent';
 
 export const WORKSPACE_LAYOUT_DEFAULTS: WorkspaceLayout = Object.freeze({
+  previewQuality: 100,
   leftWidth: 288,
   rightWidth: 344,
   timelineHeight: 240,
@@ -49,6 +53,7 @@ export function sanitizeWorkspaceLayout(value: unknown): WorkspaceLayout {
     .filter(([, prefs]) => prefs && typeof prefs === 'object')
     .map(([id, prefs]) => [id, sanitizeTimelinePrefs(prefs)]));
   return {
+    previewQuality: PREVIEW_QUALITIES.find((item) => item === source.previewQuality) ?? WORKSPACE_LAYOUT_DEFAULTS.previewQuality,
     timelines,
     leftWidth: clampLayoutValue('leftWidth', source.leftWidth),
     rightWidth: clampLayoutValue('rightWidth', source.rightWidth),

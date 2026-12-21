@@ -7,6 +7,7 @@ use codecut_core::constants::JOB_TTL_SECS;
 use codecut_core::jobs::JobManager;
 use codecut_core::queue::JobQueue;
 use codecut_core::temp::ManagedTempDir;
+use codecut_core::traits::CancellationFlag;
 use codecut_media_server::{MediaRegistry, MediaServer};
 
 #[cfg(not(target_os = "android"))]
@@ -43,6 +44,33 @@ pub struct ExportStaging {
     pub sources: Vec<PathBuf>,
 }
 
+#[derive(Default)]
+pub struct PreviewJobs {
+    pub gate: tokio::sync::Mutex<()>,
+    active: Mutex<Option<(u32, CancellationFlag)>>,
+}
+
+impl PreviewJobs {
+    pub fn begin(&self, channel: u32) -> CancellationFlag {
+        let flag = CancellationFlag::new();
+        let mut active = self.active.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, previous)) = active.replace((channel, flag.clone())) {
+            previous.cancel();
+        }
+        flag
+    }
+
+    pub fn cancel(&self, channel: Option<u32>) {
+        let mut active = self.active.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((id, flag)) = active.as_ref() {
+            if channel.is_none() || channel == Some(*id) {
+                flag.cancel();
+                *active = None;
+            }
+        }
+    }
+}
+
 pub struct AppState {
     pub engine: Arc<PlatformEngine>,
     pub jobs: Arc<JobManager>,
@@ -59,6 +87,10 @@ pub struct AppState {
     pub fonts_dir: PathBuf,
     pub data_dir: PathBuf,
     pub media_cache: Option<Arc<crate::media_cache::MediaCache>>,
+    pub preview: PreviewJobs,
+    pub edits: PreviewJobs,
+    #[cfg(target_os = "android")]
+    pub recording: tokio::sync::Mutex<Option<ManagedTempDir>>,
     pub project_library: Arc<crate::project_library::ProjectLibrary>,
     pub authorized_project_paths: Mutex<HashSet<PathBuf>>,
     pub pending_open_project: Mutex<Option<PathBuf>>,

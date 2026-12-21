@@ -1,3 +1,21 @@
+import type { PreviewQuality } from '../workspaceLayout.ts';
+
+export type CacheGroup = 'media' | 'proxies' | 'clips';
+
+export interface CacheUsage {
+  mediaBytes: number;
+  proxyBytes: number;
+  clipBytes: number;
+  mediaLimit: number;
+  proxyLimit: number;
+  clipLimit: number;
+}
+
+export interface PreviewProxy {
+  previewId: string;
+  url: string;
+}
+
 export interface GpuEncoderInfo {
   encoder: string;
   label: string;
@@ -75,7 +93,15 @@ export interface PickedImageAsset {
   size: number;
 }
 
+export type AudioEffect = 'clean' | 'radio' | 'echo' | 'robot' | 'bass' | 'presence';
+export type MediaEdit =
+  | { kind: 'freeze'; at: number; seconds: number }
+  | { kind: 'reverse'; start: number; end: number }
+  | { kind: 'audio'; start: number; end: number; speed: number; effect: AudioEffect };
+
 export interface MediaAdapter {
+  createEdit(mediaId: string, edit: MediaEdit, signal: AbortSignal, onProgress: (value: number) => void): Promise<MediaFileMeta>;
+  voiceRecording(action: 'start' | 'save' | 'discard', samples?: Uint8Array): Promise<MediaFileMeta | null>;
   registerNativePaths(paths: string[], quota?: NativeMediaQuota): Promise<MediaFileMeta[]>;
   pickNativeMedia(quota?: NativeMediaQuota): Promise<MediaFileMeta[]>;
   pickNativeAudio?(quota?: NativeMediaQuota): Promise<MediaFileMeta[]>;
@@ -87,6 +113,8 @@ export interface MediaAdapter {
   extractNativeThumbnail?(mediaId: string, timeSec: number, width?: number): Promise<string | null>;
   getNativeFingerprint(mediaId: string): Promise<{ size: number; mtimeMs?: number } | null>;
   releaseNativeMedia(mediaId: string): Promise<void>;
+  preparePreviewProxy(mediaId: string, quality: Exclude<PreviewQuality, 100>, signal: AbortSignal, onProgress: (percent: number) => void): Promise<PreviewProxy>;
+  managePreviewCache(clear?: CacheGroup): Promise<CacheUsage>;
   getMediaCache(key: MediaCacheKeyInput): Promise<MediaCacheEntry | null>;
   putMediaCache(key: MediaCacheKeyInput, patch: MediaCachePatch): Promise<void>;
 }
@@ -101,6 +129,7 @@ export interface ExportProgressUpdate {
 export type Unsubscribe = () => void;
 
 export interface TauriExportPayload {
+  delivery?: { kind: 'fragment' | 'gif' | 'cover'; start: number; end: number };
   mediaIds: string[];
   clips: Record<string, unknown>[];
   audioTrack: Record<string, unknown>[];

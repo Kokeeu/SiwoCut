@@ -17,7 +17,7 @@
 
 ## Descargas
 
-Elige el instalador de **[SiwoCut v0.20.5](https://github.com/Kokeeu/SiwoCut/releases/tag/v0.20.5)** para tu equipo. Puedes editar archivos locales y exportar sin conexión.
+Elige el instalador de **[SiwoCut v0.21.0](https://github.com/Kokeeu/SiwoCut/releases/tag/v0.21.0)** para tu equipo. Puedes editar archivos locales y exportar sin conexión.
 
 | Sistema | Arquitectura | Descarga directa |
 | --- | --- | --- |
@@ -26,7 +26,7 @@ Elige el instalador de **[SiwoCut v0.20.5](https://github.com/Kokeeu/SiwoCut/rel
 | macOS | Apple Silicon | [DMG][dmg] |
 | Linux | x64 | [AppImage][appimage] · [DEB][deb] · [RPM][rpm] |
 
-[Última versión estable](https://github.com/Kokeeu/SiwoCut/releases/latest) · [Sumas SHA-256 de v0.20.5][hashes]
+[Última versión estable](https://github.com/Kokeeu/SiwoCut/releases/latest) · [Sumas SHA-256 de v0.21.0][hashes]
 
 ## Tu primer montaje
 
@@ -45,6 +45,10 @@ Desliza las pistas para recorrer el video, pellizca para cambiar el zoom y toca 
 
 ## Más formas de editar
 
+- **Vista previa ligera.** Desde el porcentaje del lienzo puedes preparar copias de menor resolución y [gestionar la caché](docs/USO.md#vista-previa-y-caché). La exportación usa los originales.
+- **Edición de varios clips.** [Selecciona varios clips](docs/USO.md#editar-varios-clips) para moverlos, duplicarlos o copiar atributos entre ellos.
+- **Estudio.** Puedes [animar el encuadre](docs/USO.md#estudio), congelar un fotograma, invertir un clip, grabar voz y quitar silencios.
+- **Exportación.** Guarda [fragmentos MP4, portadas PNG o GIF](docs/USO.md#exportar-el-video) y exporta varios proyectos de la biblioteca en un lote.
 - **Rankings musicales.** Con [Top Colaborativo](docs/USO.md#top-colaborativo) puedes pegar una tabla de canciones y notas. SiwoCut suma las puntuaciones y actualiza los puestos cuando reordenas los clips.
 - **Letras y subtítulos.** Importa archivos `.lrc` o `.srt`, anima las palabras y guarda el estilo para otro proyecto.
 - **Sonido.** Mezcla música y voz, añade fundidos o baja automáticamente la música mientras suena el audio del clip.
@@ -60,11 +64,11 @@ La interfaz usa React y TypeScript. Tauri conecta el editor con el motor en Rust
 
 SiwoCut se distribuye bajo [GPL-3.0-only](LICENSE). Las herramientas y fuentes incluidas conservan sus respectivas licencias.
 
-[apk]: https://github.com/Kokeeu/SiwoCut/releases/download/v0.20.5/siwocut-android-arm64-release-signed.apk
-[exe]: https://github.com/Kokeeu/SiwoCut/releases/download/v0.20.5/SiwoCut_0.20.5_x64-setup.exe
-[msi]: https://github.com/Kokeeu/SiwoCut/releases/download/v0.20.5/SiwoCut_0.20.5_x64_en-US.msi
-[dmg]: https://github.com/Kokeeu/SiwoCut/releases/download/v0.20.5/SiwoCut_0.20.5_aarch64.dmg
-[appimage]: https://github.com/Kokeeu/SiwoCut/releases/download/v0.20.5/SiwoCut_0.20.5_amd64.AppImage
-[deb]: https://github.com/Kokeeu/SiwoCut/releases/download/v0.20.5/SiwoCut_0.20.5_amd64.deb
-[rpm]: https://github.com/Kokeeu/SiwoCut/releases/download/v0.20.5/SiwoCut-0.20.5-1.x86_64.rpm
-[hashes]: https://github.com/Kokeeu/SiwoCut/releases/download/v0.20.5/SHA256SUMS.txt
+[apk]: https://github.com/Kokeeu/SiwoCut/releases/download/v0.21.0/siwocut-android-arm64-release-signed.apk
+[exe]: https://github.com/Kokeeu/SiwoCut/releases/download/v0.21.0/SiwoCut_0.21.0_x64-setup.exe
+[msi]: https://github.com/Kokeeu/SiwoCut/releases/download/v0.21.0/SiwoCut_0.21.0_x64_en-US.msi
+[dmg]: https://github.com/Kokeeu/SiwoCut/releases/download/v0.21.0/SiwoCut_0.21.0_aarch64.dmg
+[appimage]: https://github.com/Kokeeu/SiwoCut/releases/download/v0.21.0/SiwoCut_0.21.0_amd64.AppImage
+[deb]: https://github.com/Kokeeu/SiwoCut/releases/download/v0.21.0/SiwoCut_0.21.0_amd64.deb
+[rpm]: https://github.com/Kokeeu/SiwoCut/releases/download/v0.21.0/SiwoCut-0.21.0-1.x86_64.rpm
+[hashes]: https://github.com/Kokeeu/SiwoCut/releases/download/v0.21.0/SHA256SUMS.txt

@@ -9,6 +9,7 @@ import {
   type RefObject,
 } from 'react';
 import { FONT_CSS } from '../../lib/fonts.ts';
+import { motionStyle, poseAt } from '../../lib/motion.ts';
 import CollaborativeRatingOverlay from '../CollaborativeRatingOverlay.tsx';
 import GradientText from './GradientText.tsx';
 import { getAnimation, getKaraokeActiveWordIndex, getKaraokeHighlight, getKaraokeTokens, getPreviewOutAnimationStyle } from '../../lib/textAnimations.ts';
@@ -25,10 +26,13 @@ import { getCroppedCoverStyle, getCroppedMainLayout, hasCrop, normalizeCrop } fr
 import type { ClipImageLayer } from '../../lib/imageLayers.ts';
 import type { ProjectClip, ProjectMeta, ProjectText } from '../../lib/projectDocument.ts';
 import type { ProjectMediaFile } from '../../hooks/useProjectState.ts';
+import type { PreviewQuality } from '../../lib/workspaceLayout.ts';
 
 type StyledProjectText = ProjectText & Partial<TextStyleDefaults>;
 
 export interface ClipMediaProps {
+  previewQuality?: PreviewQuality;
+  onPlaybackError?: (url: string) => void;
   clip: ProjectClip | null | undefined;
   fileUrl: string | null | undefined;
   videoRef?: RefObject<HTMLVideoElement>;
@@ -70,6 +74,7 @@ export default memo(function ClipMedia(props: ClipMediaProps) {
   const {
     clip, fileUrl, videoRef, bgCanvasRef, pipRef, meta, displayScale, files,
     currentOffset, preloading = false, onPlay, onPause,
+    previewQuality = 100, onPlaybackError,
   } = props;
   const [videoSize, setVideoSize] = useState({ width: 0, height: 0 });
   useEffect(() => {
@@ -163,11 +168,14 @@ export default memo(function ClipMedia(props: ClipMediaProps) {
 
   return (
     <>
+      <div className="absolute inset-0 overflow-hidden bg-black pointer-events-none">
+      <div className="absolute inset-0 overflow-hidden" style={clip.motion?.length
+        ? motionStyle(poseAt(clip.motion, clipProgress), displayScale) : undefined}>
       {fileUrl && clip.videoLayout !== 'cover' && backgroundSpec.mode === 'blur' && (
         <canvas
           ref={bgCanvasRef}
-          width={108}
-          height={192}
+          width={108 * previewQuality / 100}
+          height={192 * previewQuality / 100}
           aria-hidden="true"
           className="absolute inset-0 w-full h-full pointer-events-none"
           style={{ filter: `blur(${blurPx}px) brightness(${previewBrightness}) saturate(${BG_SATURATION})` }}
@@ -210,6 +218,7 @@ export default memo(function ClipMedia(props: ClipMediaProps) {
           <video
             ref={videoRef}
             src={fileUrl}
+            onError={(event) => onPlaybackError?.(event.currentTarget.currentSrc || event.currentTarget.src)}
             preload="auto"
             crossOrigin="anonymous"
             playsInline
@@ -246,6 +255,8 @@ export default memo(function ClipMedia(props: ClipMediaProps) {
           )}
         </div>
       ) : null}
+      </div>
+      </div>
       {clip.pip?.enabled && clip.pip.fileId && (() => {
         const pip = clip.pip;
         if (!pip) return null;
@@ -262,6 +273,7 @@ export default memo(function ClipMedia(props: ClipMediaProps) {
           <video
             ref={pipRef}
             src={pipFile.url}
+            onError={(event) => onPlaybackError?.(event.currentTarget.currentSrc || event.currentTarget.src)}
             preload="auto"
             crossOrigin="anonymous"
             playsInline
@@ -321,6 +333,7 @@ export default memo(function ClipMedia(props: ClipMediaProps) {
 
 function ClipOverlays({
   clip, clipSourceDur, displayScale, fontsTick, meta, currentOffset, interactive, preloading,
+  previewQuality = 100,
   selectedTextId, onSelectText, onEditTextInline, startTextDrag, textRefs,
   selectedImageId, onSelectImage, startImageDrag, imageRefs,
 }: ClipMediaProps & { clip: ProjectClip; clipSourceDur: number }) {
@@ -504,7 +517,7 @@ function ClipOverlays({
         const finalOpacity = baseOpacity * outOpacityMultiplier;
 
         const styledBadge = !isKaraoke && isStyledBadgeText(text, meta?.themeId)
-          ? renderStyledBadgePreview(text, { themeId: meta?.themeId, scale: 2, fontsTick })
+          ? renderStyledBadgePreview(text, { themeId: meta?.themeId, scale: 2 * previewQuality / 100, fontsTick })
           : null;
 
         if (styledBadge) {

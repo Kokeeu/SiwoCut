@@ -20,7 +20,11 @@ pub(crate) struct AndroidExport {
 }
 
 impl AndroidExport {
-    pub async fn begin(bridge: Arc<AndroidBridge>, config: &ExportConfigRaw) -> Self {
+    pub async fn begin(
+        bridge: Arc<AndroidBridge>,
+        config: &ExportConfigRaw,
+        extension: &str,
+    ) -> Self {
         let token = uuid::Uuid::new_v4().to_string();
         let protected = bridge.begin_background_export(&token).await;
         if !protected {
@@ -33,7 +37,7 @@ impl AndroidExport {
             bridge,
             token,
             protected,
-            filename: format!("siwocut-{width}p-{}.mp4", now_ms()),
+            filename: format!("siwocut-{width}p-{}.{extension}", now_ms()),
         }
     }
 

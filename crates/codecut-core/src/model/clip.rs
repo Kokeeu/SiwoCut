@@ -263,6 +263,8 @@ pub struct ClipImageLayer {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, specta::Type)]
 #[serde(default, rename_all = "camelCase")]
 pub struct ClipExport {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub motion: Vec<MotionPoint>,
     pub id: Option<String>,
     pub file_index: Option<f64>,
     pub source_start: Option<f64>,
@@ -279,6 +281,16 @@ pub struct ClipExport {
     pub video_layout: Option<String>,
     pub intro_end: Option<f64>,
     pub rating_overlay_file_index: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
+pub struct MotionPoint {
+    pub at: f64,
+    pub x: f64,
+    pub y: f64,
+    pub scale: f64,
+    pub rotation: f64,
+    pub opacity: f64,
 }
 
 impl ClipExport {

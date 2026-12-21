@@ -514,6 +514,10 @@ fn append_clip_overlays(
     let speed = clip.speed_value();
     let clip_dur = clip.source_duration();
 
+    if !clip.motion.is_empty() {
+        composed_label =
+            super::motion::append_motion(filters, clip, &composed_label, i, output_fps as f64);
+    }
     if let (Some(pip), Some(pip_idx)) = (&clip.pip, pip_input_index) {
         if pip.enabled {
             let rect = get_pip_rect(pip, output_w, output_h);

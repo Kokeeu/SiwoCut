@@ -67,11 +67,61 @@ class PickVideoArgs {
     var multiple: Boolean = false
 }
 
+@InvokeArg
+class VoiceArgs {
+    var path: String = ""
+}
+
 @TauriPlugin(permissions = [
+    Permission(strings = [Manifest.permission.RECORD_AUDIO], alias = "voice"),
     Permission(strings = [Manifest.permission.POST_NOTIFICATIONS], alias = "exportNotifications")
 ])
 class SiwoCutAndroidPlugin(private val activity: Activity) : Plugin(activity) {
     private val ioExecutor = Executors.newFixedThreadPool(4)
+    private var recorder: android.media.MediaRecorder? = null
+
+    @Command
+    fun recordVoice(invoke: Invoke) {
+        activity.runOnUiThread {
+            if (invoke.parseArgs(VoiceArgs::class.java).path.isNotEmpty() &&
+                activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                requestPermissionForAlias("voice", invoke, "captureVoice")
+            } else captureVoice(invoke)
+        }
+    }
+
+    @PermissionCallback
+    @Suppress("DEPRECATION")
+    fun captureVoice(invoke: Invoke) {
+        val path = invoke.parseArgs(VoiceArgs::class.java).path
+        try {
+            if (path.isEmpty()) {
+                val current = recorder ?: throw IllegalStateException()
+                current.stop()
+                current.release()
+                recorder = null
+            } else {
+                val target = File(path).canonicalFile
+                require(target.path.startsWith(activity.cacheDir.canonicalPath + File.separator) && !target.exists())
+                val current = android.media.MediaRecorder()
+                recorder = current
+                current.setAudioSource(android.media.MediaRecorder.AudioSource.MIC)
+                current.setOutputFormat(android.media.MediaRecorder.OutputFormat.MPEG_4)
+                current.setAudioEncoder(android.media.MediaRecorder.AudioEncoder.AAC)
+                current.setAudioSamplingRate(44100)
+                current.setAudioEncodingBitRate(128000)
+                current.setMaxDuration(65000)
+                current.setOutputFile(target.path)
+                current.prepare()
+                current.start()
+            }
+            invoke.resolve()
+        } catch (error: Exception) {
+            recorder?.release()
+            recorder = null
+            invoke.reject("No se pudo usar el micrófono.")
+        }
+    }
 
     companion object {
         private const val MAX_PROJECT_TEXT_BYTES = 32L * 1024L * 1024L
@@ -305,8 +355,9 @@ class SiwoCutAndroidPlugin(private val activity: Activity) : Plugin(activity) {
                     invoke.reject("El video exportado ya no está disponible.")
                     return@execute
                 }
-                val safeName = ensureMp4Extension(sanitizeFilename(args.fileName))
-                val relativeDir = sanitizeRelativeMoviesDir(args.relativeDir)
+                val image = sourceFile.extension in setOf("png", "gif")
+                val safeName = if (image) sanitizeFilename(args.fileName) else ensureMp4Extension(sanitizeFilename(args.fileName))
+                val relativeDir = if (image) "Pictures/SiwoCut" else sanitizeRelativeMoviesDir(args.relativeDir)
 
                 if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
                     invoke.reject("Guardar en Movies/SiwoCut requiere Android 10 (API 29) o superior.")
@@ -314,10 +365,11 @@ class SiwoCutAndroidPlugin(private val activity: Activity) : Plugin(activity) {
                 }
 
                 val resolver = activity.contentResolver
-                val collection = MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                val collection = if (image) MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                    else MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
                 val values = ContentValues().apply {
                     put(MediaStore.Video.Media.DISPLAY_NAME, safeName)
-                    put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+                    put(MediaStore.Video.Media.MIME_TYPE, if (image) "image/${sourceFile.extension}" else "video/mp4")
                     put(MediaStore.Video.Media.RELATIVE_PATH, relativeDir)
                     put(MediaStore.Video.Media.IS_PENDING, 1)
                 }
@@ -327,7 +379,7 @@ class SiwoCutAndroidPlugin(private val activity: Activity) : Plugin(activity) {
 
                 try {
                     val output = resolver.openOutputStream(insertedUri)
-                        ?: throw IllegalStateException("No se pudo escribir el video en MediaStore.")
+                        ?: throw IllegalStateException("No se pudo escribir el archivo en MediaStore.")
                     output.use { dest ->
                         FileInputStream(sourceFile).use { src ->
                             val buffer = ByteArray(128 * 1024)
@@ -344,7 +396,7 @@ class SiwoCutAndroidPlugin(private val activity: Activity) : Plugin(activity) {
                         put(MediaStore.Video.Media.IS_PENDING, 0)
                     }
                     if (resolver.update(insertedUri, finalizeValues, null, null) == 0) {
-                        throw IllegalStateException("Android no pudo publicar el video en la galería.")
+                        throw IllegalStateException("Android no pudo publicar el archivo en la galería.")
                     }
                 } catch (writeEx: Exception) {
                     runCatching { resolver.delete(insertedUri, null, null) }
@@ -356,7 +408,7 @@ class SiwoCutAndroidPlugin(private val activity: Activity) : Plugin(activity) {
                 result.put("displayPath", "$relativeDir/$safeName")
                 invoke.resolve(result)
             } catch (ex: Exception) {
-                val message = ex.message ?: "No se pudo guardar el video en Movies/SiwoCut."
+                val message = ex.message ?: "No se pudo guardar el archivo en la galería."
                 Log.e("SiwoCutAndroidPlugin", message, ex)
                 invoke.reject(message)
             }

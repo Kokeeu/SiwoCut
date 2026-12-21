@@ -16,6 +16,7 @@ use crate::pipeline::clip_cache::{
     compute_clip_base_hash, ClipBaseCache, DEFAULT_CLIP_CACHE_MAX_BYTES,
     MAX_NEW_CACHED_CLIPS_PER_EXPORT,
 };
+use crate::pipeline::delivery::Delivery;
 use crate::pipeline::hw_filters::HardwareFilterPlan;
 use crate::pipeline::loudness_cache::{compute_loudness_cache_key, LoudnessDiskCache};
 use crate::pipeline::mobile::{
@@ -617,14 +618,6 @@ impl<E: MediaEngine> QueuedExport<'_, E> {
                                 .await
                                 .is_ok()
                             {
-                                self.jobs
-                                    .complete_ready(
-                                        self.job_id,
-                                        self.output_path.to_path_buf(),
-                                        self.output_name.to_string(),
-                                        vec![self.temp_dir.path().to_path_buf()],
-                                    )
-                                    .await;
                                 return Ok(());
                             }
                             if self.is_cancelled(None).await {
@@ -688,14 +681,6 @@ impl<E: MediaEngine> QueuedExport<'_, E> {
             Self::finalize_cache(clip_cache.as_ref(), plan, &clip_hashes);
         }
 
-        self.jobs
-            .complete_ready(
-                self.job_id,
-                self.output_path.to_path_buf(),
-                self.output_name.to_string(),
-                vec![self.temp_dir.path().to_path_buf()],
-            )
-            .await;
         Ok(())
     }
 
@@ -873,6 +858,38 @@ pub async fn start_export<E: MediaEngine + 'static>(
     request: ValidatedExportRequest,
     inputs: ExportInputs,
 ) -> Result<StartedExport, CoreError> {
+    start_export_with_delivery(
+        engine,
+        queue,
+        jobs,
+        temp_root,
+        fonts_dir,
+        detected_gpu,
+        request,
+        inputs,
+        None,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn start_export_with_delivery<E: MediaEngine + 'static>(
+    engine: Arc<E>,
+    queue: Arc<JobQueue>,
+    jobs: Arc<JobManager>,
+    temp_root: &Path,
+    fonts_dir: &Path,
+    detected_gpu: Option<VideoEncoder>,
+    request: ValidatedExportRequest,
+    inputs: ExportInputs,
+    delivery: Option<Delivery>,
+) -> Result<StartedExport, CoreError> {
+    if let Some(spec) = delivery {
+        spec.validate(resolved_total_duration(
+            &request.clips,
+            &request.transitions,
+        ))?;
+    }
     let media_paths: Vec<PathBuf> = inputs
         .media
         .iter()
@@ -956,7 +973,10 @@ pub async fn start_export<E: MediaEngine + 'static>(
 
     let unique = uuid::Uuid::new_v4();
     let job_id = JobId(format!("job-{unique}"));
-    let output_name = format!("composed-{unique}.mp4");
+    let output_name = format!(
+        "composed-{unique}.{}",
+        delivery.map(Delivery::extension).unwrap_or("mp4")
+    );
     let temp_dir = Arc::new(ManagedTempDir::create(temp_root, &unique.to_string())?);
     let output_path = temp_dir.path().join(&output_name);
 
@@ -982,8 +1002,13 @@ pub async fn start_export<E: MediaEngine + 'static>(
     let task_jobs = Arc::clone(&jobs);
     let task_queue = Arc::clone(&queue);
     let task_temp_dir = Arc::clone(&temp_dir);
-    let task_output_path = output_path.clone();
-    let task_output_name = output_name.clone();
+    let finished_path = output_path.clone();
+    let task_output_name = if delivery.is_some() {
+        "master.mp4".to_string()
+    } else {
+        output_name.clone()
+    };
+    let task_output_path = temp_dir.path().join(&task_output_name);
     let task_job_id = job_id.clone();
     let task_cancel = cancel.clone();
 
@@ -995,7 +1020,7 @@ pub async fn start_export<E: MediaEngine + 'static>(
             if progress >= 1.0 {
                 return;
             }
-            let progress = progress.min(0.99);
+            let progress = progress.min(0.99) * if delivery.is_some() { 0.85 } else { 1.0 };
             let jobs_ref = Arc::clone(&progress_jobs);
             let id_ref = progress_id.clone();
             tokio::spawn(async move {
@@ -1034,7 +1059,45 @@ pub async fn start_export<E: MediaEngine + 'static>(
             on_progress: &on_progress,
             on_log: &on_log,
         };
-        let result = task_queue.run(queued.run()).await;
+        let result = task_queue
+            .run(async {
+                queued.run().await?;
+                task_cancel.ensure_not_cancelled()?;
+                if let Some(spec) = delivery {
+                    let manager = task_jobs.clone();
+                    let id = task_job_id.clone();
+                    let report: ProgressCallback = Arc::new(move |v| {
+                        let jobs = manager.clone();
+                        let id = id.clone();
+                        tokio::spawn(async move {
+                            jobs.update_job_progress(&id, 0.85 + v.clamp(0.0, 1.0) * 0.14)
+                                .await;
+                        });
+                    });
+                    spec.convert(
+                        engine.as_ref(),
+                        &task_output_path,
+                        &finished_path,
+                        &base_encoding,
+                        &task_cancel,
+                        &report,
+                        &on_log,
+                    )
+                    .await?;
+                    task_cancel.ensure_not_cancelled()?;
+                    let _ = task_temp_dir.remove_file(&task_output_name);
+                }
+                task_jobs
+                    .complete_ready(
+                        &task_job_id,
+                        finished_path,
+                        output_name,
+                        vec![task_temp_dir.path().to_path_buf()],
+                    )
+                    .await;
+                Ok::<(), CoreError>(())
+            })
+            .await;
         let job_cancelled = task_cancel.is_cancelled()
             || matches!(
                 task_jobs.get_job(&task_job_id).await,

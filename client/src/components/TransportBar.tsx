@@ -8,6 +8,7 @@ import type { TransitionSpec } from '../lib/transitions.ts';
 export interface TransportBarProps {
   onTracks?: () => void;
   onMarker?: () => void;
+  onBeginSelection?: () => void;
   isPlaying: boolean;
   onPlayPause: () => void;
   onStepFrame?: (direction: number) => void;
@@ -114,6 +115,7 @@ function ToolButton({ onClick, disabled, title, children, danger = false }: Tool
 export default function TransportBar({
   onTracks,
   onMarker,
+  onBeginSelection,
   isPlaying,
   onPlayPause,
   onStepFrame,
@@ -135,10 +137,18 @@ export default function TransportBar({
   };
 
   return (
-    <div className="transport-strip h-12 px-2 flex items-center gap-1 border-b border-editor-border bg-editor-panel shrink-0">
+    <div className="transport-strip h-12 px-2 flex items-center gap-1 border-b border-editor-border bg-editor-panel shrink-0 overflow-x-auto scrollbar-thin">
       <div className="flex items-center gap-1 shrink-0">
         <ToolButton onClick={onTracks} title="Pistas y ritmo"><span className="font-mono text-sm">≡</span></ToolButton>
         <ToolButton onClick={onMarker} title="Añadir o quitar marcador manual"><span className="text-signal">◆</span></ToolButton>
+        {onBeginSelection && (
+          <ToolButton onClick={onBeginSelection} title="Seleccionar varios clips y copiar atributos">
+            <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" aria-hidden="true">
+              <rect x="2" y="5" width="13" height="13" rx="2" />
+              <path d="M6 2h10a2 2 0 0 1 2 2v10M5 11l2.5 2.5L12 9" />
+            </svg>
+          </ToolButton>
+        )}
         <span className="transport-heading vdivider" />
         <ToolButton onClick={onSplit} title="Dividir clip (S)"><SplitIcon /></ToolButton>
         {onDuplicate && (

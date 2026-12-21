@@ -1,5 +1,6 @@
 import {
   DEFAULT_META,
+  DEFAULT_AUDIO,
   DEFAULT_TRANSITION,
   TEMPLATES,
   type AudioSpec,
@@ -35,6 +36,11 @@ import {
   type ClipImageLayer,
 } from './imageLayers.ts';
 import type { TransitionSpec } from './transitions.ts';
+import type { MotionPoint } from './motion.ts';
+import {
+  MAX_VIDEO_CLIPS, applySelectionSettings, pasteAttributes, sequenceClips,
+  type ClipAttribute, type CopiedAttributes, type SelectionSettings,
+} from './clipSelection.ts';
 
 export interface ProjectText {
   id: string;
@@ -62,6 +68,7 @@ export interface ProjectText {
 
 export interface ProjectClip {
   id: string;
+  motion?: MotionPoint[];
   fileId?: string;
   sourceStart?: number;
   sourceEnd?: number;
@@ -114,6 +121,9 @@ const RESEQUENCE_ACTIONS = new Set([
   'clip/added',
   'clip/deleted',
   'clip/duplicated',
+  'clips/duplicated',
+  'clip/parts-replaced',
+  'clips/deleted',
   'clips/reordered',
   'clip/split',
   'clip/updated',
@@ -194,7 +204,18 @@ function reduceDocumentAction(document: ProjectDocument, action: ProjectAction):
       if (document.clips.length > 0) return document;
       return { ...document, clips: [action.clip as ProjectClip], transitions: [] };
 
+    case 'audio/rendered': {
+      const audio = action.audio as AudioTrackClip;
+      const items = document.audioTrack ?? [];
+      const track = action.replaceId ? items.map((item) => item.id === action.replaceId ? audio : item) : [...items, audio];
+      if (track.length > MAX_AUDIO_TRACK_CLIPS) return document;
+      const clips = action.muteId ? document.clips.map((clip) => clip.id === action.muteId
+        ? { ...clip, audio: { ...DEFAULT_AUDIO, ...clip.audio, mute: true } } : clip) : document.clips;
+      return { ...document, clips, audioTrack: normalizeAudioTrack(track) };
+    }
+
     case 'clip/added':
+      if (document.clips.length >= MAX_VIDEO_CLIPS) return document;
       return {
         ...document,
         clips: [...document.clips, action.clip as ProjectClip],
@@ -214,12 +235,45 @@ function reduceDocumentAction(document: ProjectDocument, action: ProjectAction):
 
     case 'clip/duplicated': {
       const index = document.clips.findIndex((clip) => clip.id === (action.sourceClipId as string));
-      if (index < 0) return document;
+      if (index < 0 || document.clips.length >= MAX_VIDEO_CLIPS) return document;
       const clips = [...document.clips];
       clips.splice(index + 1, 0, action.clip as ProjectClip);
       const transitions = [...document.transitions];
       transitions.splice(index, 0, { ...DEFAULT_TRANSITION });
       return { ...document, clips, transitions };
+    }
+
+    case 'clips/deleted': {
+      const ids = new Set(action.clipIds as string[]);
+      const clips = document.clips.filter((clip) => !ids.has(clip.id));
+      if (!clips.length || clips.length === document.clips.length) return document;
+      return sequenceClips(document, clips);
+    }
+
+    case 'clips/duplicated': {
+      const copies = action.copies as Map<string, ProjectClip>;
+      const sources = document.clips.filter((clip) => copies.has(clip.id));
+      if (!sources.length || document.clips.length + sources.length > MAX_VIDEO_CLIPS) return document;
+      const after = document.clips.indexOf(sources[sources.length - 1]) + 1;
+      const duplicates = sources.map((clip) => copies.get(clip.id)!);
+      const clips = [...document.clips.slice(0, after), ...duplicates, ...document.clips.slice(after)];
+      if (new Set(clips.map((clip) => clip.id)).size !== clips.length) return document;
+      const copiedFrom = new Map(duplicates.map((clip, i) => [clip.id, sources[i].id]));
+      return sequenceClips(document, clips, copiedFrom);
+    }
+
+    case 'clips/settings-updated':
+    case 'clips/attributes-pasted': {
+      const ids = new Set(action.clipIds as string[]);
+      const keys = action.keys as ClipAttribute[];
+      if (!ids.size || (action.type === 'clips/attributes-pasted' && !keys?.length)) return document;
+      const clips = document.clips.map((clip) => {
+        if (!ids.has(clip.id)) return clip;
+        if (action.type === 'clips/settings-updated') return applySelectionSettings(clip, action.settings as SelectionSettings);
+        return pasteAttributes(clip, action.source as CopiedAttributes, keys);
+      });
+      if (clips.every((clip, index) => clip === document.clips[index])) return document;
+      return { ...document, clips };
     }
 
     case 'clips/reordered': {
@@ -233,17 +287,7 @@ function reduceDocumentAction(document: ProjectDocument, action: ProjectAction):
           transitions: normalizeTransitions(document.transitions, newClips.length),
         };
       }
-      const transitions: TransitionSpec[] = [];
-      for (let index = 0; index < newIds.length - 1; index += 1) {
-        const oldIndex = oldIds.indexOf(newIds[index]);
-        const nextOldIndex = oldIds.indexOf(newIds[index + 1]);
-        if (oldIndex >= 0 && oldIndex === nextOldIndex - 1 && oldIndex < document.transitions.length) {
-          transitions.push(document.transitions[oldIndex] || { ...DEFAULT_TRANSITION });
-        } else {
-          transitions.push({ ...DEFAULT_TRANSITION });
-        }
-      }
-      return { ...document, clips: newClips, transitions };
+      return sequenceClips(document, newClips);
     }
 
     case 'clip/updated':
@@ -470,13 +514,18 @@ function reduceDocumentAction(document: ProjectDocument, action: ProjectAction):
         )),
       };
 
-    case 'clip/split': {
+    case 'clip/split':
+    case 'clip/parts-replaced': {
       const index = document.clips.findIndex((clip) => clip.id === (action.clipId as string));
-      if (index < 0) return document;
+      const parts = action.type === 'clip/split'
+        ? [action.leftClip as ProjectClip, action.rightClip as ProjectClip]
+        : action.parts as ProjectClip[];
+      if (index < 0 || !parts?.length || document.clips.length + parts.length - 1 > MAX_VIDEO_CLIPS) return document;
       const clips = [...document.clips];
-      clips.splice(index, 1, action.leftClip as ProjectClip, action.rightClip as ProjectClip);
+      clips.splice(index, 1, ...parts);
+      if (new Set(clips.map((clip) => clip.id)).size !== clips.length) return document;
       const transitions = [...document.transitions];
-      transitions.splice(index, 0, { ...DEFAULT_TRANSITION });
+      transitions.splice(index, 0, ...parts.slice(1).map(() => ({ ...DEFAULT_TRANSITION })));
       return { ...document, clips, transitions };
     }
 

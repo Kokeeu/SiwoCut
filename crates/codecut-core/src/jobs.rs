@@ -431,6 +431,15 @@ impl JobManager {
         self.cancelers.read().await.len()
     }
 
+    pub async fn has_active_export(&self) -> bool {
+        let jobs = self.jobs.read().await;
+        let cancelers = self.cancelers.read().await;
+        jobs.values().any(|job| {
+            job.kind == JobKind::Export
+                && (!job.status.is_terminal() || cancelers.contains_key(&job.id))
+        })
+    }
+
     pub async fn wait_for_no_active_tasks(&self, timeout: std::time::Duration) -> bool {
         let deadline = tokio::time::Instant::now() + timeout;
         loop {

@@ -29,6 +29,10 @@ El cliente es ESM (`"type": "module"`) en TypeScript estricto (`allowJs: false`,
 
 ## Estado
 
+`useUndoableState` mantiene hasta 80 pasos del documento. `lib/editHistory.ts` define las etiquetas en español y las claves que agrupan cambios continuos. Deshacer, Rehacer e Historial de edición comparten el mismo índice. Al retirar un medio del registro se recorta el historial que dependía de él.
+
+`useClipSelection` mantiene la selección múltiple de video y los atributos copiados fuera del documento. `lib/clipSelection.ts` define los campos transferibles, ajustes de grupo, desplazamientos y conservación de transiciones entre pares consecutivos. Cada acción sobre varios clips se despacha una vez. Duplicar en la biblioteca crea un proyecto con ID propio sin cambiar la sesión activa.
+
 `useProjectState` guarda dos mundos:
 
 - Documento con un solo undo: `clips`, `audioTrack`, `transitions`, `meta`. Toda mutación pasa por `dispatchDocument` → `reduceProjectDocument`. Una acción nueva se añade en el reducer puro y después se expone en el hook.
@@ -54,6 +58,8 @@ Velocidades permitidas: `0.25`, `0.5`, `0.75`, `1`, `1.5`, `2`, `3`.
 
 ## Interfaz
 
+- `workspace-layout.previewQuality` es una preferencia del dispositivo (25, 50, 75 o 100). `usePreviewProxies` prepara copias en serie de las fuentes utilizadas, incluido PIP. Solo `PreviewStage` sustituye las URL al pausar. Conserva los medios originales en el estado, el guardado, el audio independiente, la biblioteca y el exportador. `PreviewSettings` controla calidad, progreso y limpieza por categoría.
+
 - Copy en español. Claves de datos en inglés.
 - Tokens semánticos. Acción `accent`, señal `signal`, énfasis `flare`. Sin morado como color principal.
 - Inter para la interfaz, Space Grotesk para marca y título de inicio, JetBrains Mono para tiempos, cifras y marcas ASCII. Los signos decorativos se mantienen fuera de la composición exportada.
@@ -74,6 +80,8 @@ Velocidades permitidas: `0.25`, `0.5`, `0.75`, `1`, `1.5`, `2`, `3`.
 El inspector selecciona textos por su contenido y color (con flechas de desplazamiento cuando desborda), ofrece selector visual de fuentes en portal, `ColorField` unificado con paleta del tema activo, controles editoriales con steppers/resets rápidos (mayúsculas, espaciado, interlineado, ancho máximo, márgenes H/V, sombra/brillo, color de karaoke, animaciones de salida), botones *«Iniciar / Terminar en playhead»*, degradados de legibilidad (`scrimTop`/`scrimBottom`), barra de progreso, marco 16:9 y refuerzo de volumen hasta 200%. El lienzo incluye barra flotante de acciones y tirador de rotación desacoplados del recorte del video sobre el texto seleccionado; el timeline muestra carriles escalonados interactivos de textos y previsualización de transiciones. El rail izquierdo incluye `Medios` (con importación fija arriba y tarjetas compactas), `Texto` (presets, importador `.lrc`/`.srt` y capas reordenables), `Imágenes` (stickers/portadas/logos PNG/JPEG/WebP con galería de proyecto y pilas de capas), `Plantillas` (cierre `outro`/CTA, vuelta al tema Original y plantillas personalizadas) y `Lienzo` (ajustes globales del proyecto). La pista de audio admite música, efectos y voz con ducking y fundidos. Se importa desde Medios, la pista de audio o el botón Audio de móvil. `App.tsx` aplica los atajos NLE: `Supr`/`Backspace`, `I`/`O`, `Ctrl+D`, `M`, `[`/`]`, flechas para mover el texto o capa de imagen seleccionado y `Shift+flechas` para saltos mayores.
 
 ## Cambios habituales
+
+`StudioDialog` agrupa Movimiento, Video y Audio. Las transformaciones de `clip.motion` se interpolan en `lib/motion.ts`, con el mismo contrato en Rust. `lib/clipEdits.ts` calcula los tramos al quitar silencios o insertar un fotograma congelado. `clip/parts-replaced` sustituye solo el clip activo y conserva las transiciones exteriores. Cada operación se deshace en un paso, al igual que `audio/rendered` para la pista de audio. Las operaciones de medios usan `backend.media`. `lib/exportWindow.ts` selecciona los clips necesarios para un intervalo y `useExportJob` encadena proyectos sin sustituir la sesión abierta.
 
 Nueva plantilla: objeto en `TEMPLATES` (`id`, `name`, `font`, `color`, `blur`, `blurEnabled`, `texts`). Si el primer clip y los siguientes muestran textos distintos, usa `clipSequence` y la lógica de `clipTemplates.ts`. Si incluye notas de varios participantes, `collaborativeRanking: true`. Los textos principales que compartan estilo o conserven contenido al cambiar de plantilla llevan `dataKey`/`dataLabel`; los contadores automáticos añaden `autoRank` o `autoLabel`. Al aplicar una plantilla general no se abre ningún diálogo: el usuario edita directamente en el lienzo e inspector.
 

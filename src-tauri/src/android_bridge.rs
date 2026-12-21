@@ -127,6 +127,18 @@ impl<R: Runtime> AndroidBridge<R> {
         Self { handle }
     }
 
+    pub async fn record_voice(&self, path: Option<&std::path::Path>) -> Result<(), String> {
+        self.handle
+            .run_mobile_plugin_async::<()>(
+                "recordVoice",
+                serde_json::json!({
+                    "path": path.map(|p| p.to_string_lossy().into_owned()).unwrap_or_default()
+                }),
+            )
+            .await
+            .map_err(|_| "No se pudo grabar. Comprueba el permiso de micrófono.".to_string())
+    }
+
     pub async fn begin_background_export(&self, token: &str) -> bool {
         #[derive(Deserialize)]
         struct Response {

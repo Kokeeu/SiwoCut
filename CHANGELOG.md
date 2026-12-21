@@ -2,6 +2,13 @@
 
 Consulta los [instaladores y las notas de cada versión](https://github.com/Kokeeu/SiwoCut/releases) o vuelve al [inicio](README.md).
 
+## [v0.21.0](https://github.com/Kokeeu/SiwoCut/releases/tag/v0.21.0) · Vista previa ligera, edición de varios clips y Estudio
+
+- **Vista previa.** Elige 75 %, 50 % o 25 % para editar con copias locales de menor resolución. Puedes consultar y vaciar la caché. La exportación usa los archivos originales.
+- **Edición de varios clips.** Selecciona un grupo para moverlo, duplicarlo o cambiar el volumen y la velocidad. También puedes copiar atributos entre clips y volver a cualquiera de los últimos 80 pasos del historial.
+- **Estudio.** Anima el encuadre y la opacidad con fotogramas clave, congela un fotograma o invierte un clip. Puedes grabar voz, extraer audio, añadir efectos y revisar los silencios antes de quitarlos.
+- **Exportación.** Guarda un fragmento MP4, una portada PNG o un GIF de hasta 12 segundos. También puedes exportar varios proyectos guardados en la biblioteca, uno tras otro.
+
 ## [v0.20.6-beta.1](https://github.com/Kokeeu/SiwoCut/releases/tag/v0.20.6-beta.1) · Prueba de exportación con fundidos y rendimiento en 4K
 
 - Se corrigió un fallo que podía cortar el MP4 antes del último clip cuando había varios fundidos seguidos.

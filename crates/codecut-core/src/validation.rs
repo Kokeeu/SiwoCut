@@ -102,6 +102,19 @@ pub fn validate_clips(clips: &[ClipExport]) -> Result<(), CoreError> {
                 "Clip {index}: sourceEnd must be greater than sourceStart."
             )));
         }
+        if clip.motion.len() > 12
+            || clip.motion.windows(2).any(|w| w[0].at >= w[1].at)
+            || clip.motion.iter().any(|p| {
+                !(0.0..=1.0).contains(&p.at)
+                    || !(0.25..=4.0).contains(&p.scale)
+                    || !(-1080.0..=1080.0).contains(&p.x)
+                    || !(-1920.0..=1920.0).contains(&p.y)
+                    || !(-360.0..=360.0).contains(&p.rotation)
+                    || !(0.0..=1.0).contains(&p.opacity)
+            })
+        {
+            return Err(CoreError::validation("Invalid clip keyframes."));
+        }
         let speed = clip.speed.unwrap_or(1.0);
         if Speed::from_number(speed).is_none() {
             return Err(CoreError::validation(format!(

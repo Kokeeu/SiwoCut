@@ -42,12 +42,17 @@ interface SaveProjectProps {
   saving: boolean;
   initialSaveAs: boolean;
   onSave: (name: string, saveAs: boolean) => Promise<boolean>;
+  onSaveCopy: (name: string) => Promise<boolean>;
   onClose: () => void;
 }
 
-export function SaveProjectDialog({ name, path, cover, duration, clipCount, saving, initialSaveAs, onSave, onClose }: SaveProjectProps) {
+export function SaveProjectDialog({ name, path, cover, duration, clipCount, saving, initialSaveAs, onSave, onSaveCopy, onClose }: SaveProjectProps) {
   const [draft, setDraft] = useState(name);
-  const [saveAs, setSaveAs] = useState(initialSaveAs);
+  const [copyName, setCopyName] = useState(() => name.slice(0, 112) + ' (copia)');
+  const [destination, setDestination] = useState<'current' | 'file' | 'copy'>(initialSaveAs ? 'file' : 'current');
+  const copy = destination === 'copy';
+  const saveAs = destination === 'file';
+  const value = copy ? copyName : draft;
   const isAndroid = backend.capabilities.platform === 'android';
   const currentPath = isAndroid ? null : path;
 
@@ -55,8 +60,9 @@ export function SaveProjectDialog({ name, path, cover, duration, clipCount, savi
     <ProjectDialog title="Guardar proyecto" busy={saving} onClose={onClose}>
       <form onSubmit={(event) => {
         event.preventDefault();
-        if (saving || !draft.trim()) return;
-        void onSave(draft.trim(), saveAs).then((saved) => { if (saved) onClose(); });
+        if (saving || !value.trim()) return;
+        const result = copy ? onSaveCopy(value.trim()) : onSave(value.trim(), saveAs);
+        void result.then((saved) => { if (saved) onClose(); });
       }}>
         <div className="flex items-center gap-4 mb-5">
           <div className="w-[36%] max-w-40 aspect-video rounded-lg overflow-hidden shrink-0">
@@ -68,17 +74,18 @@ export function SaveProjectDialog({ name, path, cover, duration, clipCount, savi
           </div>
         </div>
         <label className="block text-sm font-medium">
-          Nombre del proyecto
-          <input type="text" required maxLength={120} disabled={saving} className="project-name-field" value={draft} onChange={(event) => setDraft(event.target.value)} />
+          {copy ? 'Nombre de la copia' : 'Nombre del proyecto'}
+          <input type="text" required maxLength={120} disabled={saving} className="project-name-field" value={value} onChange={(event) => (copy ? setCopyName : setDraft)(event.target.value)} />
         </label>
         <fieldset disabled={saving} className="mt-5 min-w-0">
           <legend className="text-sm font-medium mb-2">Dónde guardar</legend>
-          {[
-            { file: false, title: currentPath ? 'Actualizar el archivo actual' : 'Biblioteca de SiwoCut', detail: currentPath || 'Disponible en Recientes en este dispositivo.' },
-            { file: true, title: currentPath ? 'Guardar como otro archivo' : 'Archivo .siwocut', detail: 'Elige la ubicación para guardar el proyecto editable.' },
-          ].map((option) => (
-            <label key={option.title} className={`flex items-center gap-3 rounded-lg border p-3 mb-2 cursor-pointer transition-colors ${saveAs === option.file ? 'bg-accent/10 border-signal' : 'bg-editor-surface border-editor-border hover:border-glass-border-strong'}`}>
-              <input type="radio" name="save-destination" checked={saveAs === option.file} onChange={() => setSaveAs(option.file)} className="accent-signal w-5 h-5 shrink-0 focus-ring" />
+          {([
+            { id: 'current', title: currentPath ? 'Actualizar el archivo actual' : 'Biblioteca de SiwoCut', detail: currentPath || 'Disponible en Recientes en este dispositivo.' },
+            { id: 'file', title: currentPath ? 'Guardar como otro archivo' : 'Archivo .siwocut', detail: 'Elige la ubicación para guardar el proyecto editable.' },
+            { id: 'copy', title: 'Duplicar en la biblioteca', detail: 'Incluye los cambios sin guardar. Seguirás editando el original.' },
+          ] as const).map((option) => (
+            <label key={option.id} className={`flex items-center gap-3 rounded-lg border p-3 mb-2 cursor-pointer transition-colors ${destination === option.id ? 'bg-accent/10 border-signal' : 'bg-editor-surface border-editor-border hover:border-glass-border-strong'}`}>
+              <input type="radio" name="save-destination" checked={destination === option.id} onChange={() => setDestination(option.id)} className="accent-signal w-5 h-5 shrink-0 focus-ring" />
               <span className="min-w-0">
                 <span className="block text-sm font-semibold">{option.title}</span>
                 <span className="block text-xs text-ink-muted mt-1 break-words">{option.detail}</span>
@@ -89,8 +96,8 @@ export function SaveProjectDialog({ name, path, cover, duration, clipCount, savi
         <p className="text-xs leading-relaxed text-ink-muted mt-3">El proyecto usa los videos originales. Consérvalos en su ubicación para volver a editar.</p>
         <div className="flex gap-3 mt-6">
           <button type="button" disabled={saving} onClick={onClose} className="project-action border border-editor-border hover:bg-editor-hover">Cancelar</button>
-          <button type="submit" disabled={saving || !draft.trim()} className="project-action flex-1 primary-action disabled:opacity-40">
-            {saving ? 'Guardando…' : saveAs ? 'Elegir ubicación' : 'Guardar proyecto'}
+          <button type="submit" disabled={saving || !value.trim()} className="project-action flex-1 primary-action disabled:opacity-40">
+            {saving ? 'Guardando…' : copy ? 'Crear copia' : saveAs ? 'Elegir ubicación' : 'Guardar proyecto'}
           </button>
         </div>
       </form>

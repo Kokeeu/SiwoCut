@@ -31,6 +31,8 @@ export interface TopBarProps {
   canRedo: boolean;
   onUndo: () => void;
   onRedo: () => void;
+  onHistory: () => void;
+  onStudio: () => void;
   onToggleLeftPanel: () => void;
   onToggleRightPanel: () => void;
   leftPanelOpen: boolean;
@@ -96,7 +98,7 @@ export default memo(function TopBar({
   projectSession, onRenameProject, savingProject,
   onSaveProject, onOpenProjectFile, onOpenProjects, onReset,
   files, clips, audioTrack = [], transitions, meta, totalDuration,
-  exportJob, exportConfig, onExportConfigChange, canUndo, canRedo, onUndo, onRedo,
+  exportJob, exportConfig, onExportConfigChange, canUndo, canRedo, onUndo, onRedo, onHistory, onStudio,
   onToggleLeftPanel, onToggleRightPanel, leftPanelOpen, rightPanelOpen,
   onOpenShortcuts, hasFiles, autosaveStatus,
 }: TopBarProps) {
@@ -189,6 +191,13 @@ export default memo(function TopBar({
           </div>
           <div className="vdivider hidden sm:block" />
           <UndoRedoButtons canUndo={canUndo} canRedo={canRedo} onUndo={onUndo} onRedo={onRedo} />
+          <button type="button" onClick={onStudio} className="shrink-0 rounded-md px-2 h-8 text-xs font-semibold text-signal hover:bg-editor-hover focus-ring"
+            title="Movimiento, video y audio">Estudio</button>
+          <IconButton onClick={onHistory} title="Historial de edición" className="w-8 h-8 shrink-0">
+            <svg width="16" height="16" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+              <path d="M2 4v4h4M2 8a7 7 0 1 1 1 5M9 5v4l3 2" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          </IconButton>
           <div className="hidden 2xl:flex items-center gap-3 text-xs font-mono text-ink-muted">
             <span>{files.length} {files.length === 1 ? 'medio' : 'medios'}</span>
             <span aria-hidden="true">/</span>

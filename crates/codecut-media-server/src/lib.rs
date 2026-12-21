@@ -1,6 +1,6 @@
 //! Micro-servidor loopback para servir medios del usuario con HTTP `Range`.
 //!
-//! Solo sirve rutas previamente registradas como [`UserMediaPath`] bajo un
+//! Solo sirve originales y copias de vista previa registrados bajo un
 //! `mediaId` opaco y un token de sesión. Nunca acepta rutas en la URL y nunca
 //! borra ni escribe sobre el archivo servido.
 
@@ -86,13 +86,49 @@ impl SessionToken {
 #[derive(Debug, Default)]
 pub struct MediaRegistry {
     entries: RwLock<HashMap<MediaId, UserMediaPath>>,
+    // Solo el servidor HTTP puede resolver estas URL. El exportador usa get().
+    previews: RwLock<HashMap<MediaId, PathBuf>>,
 }
 
 impl MediaRegistry {
     pub fn new() -> Self {
-        Self {
-            entries: RwLock::new(HashMap::new()),
+        Self::default()
+    }
+
+    pub fn register_preview(&self, path: PathBuf) -> Result<MediaId, CoreError> {
+        let id = MediaId(uuid::Uuid::new_v4().to_string());
+        self.previews
+            .write()
+            .map_err(|_| CoreError::internal("Preview registry lock poisoned."))?
+            .insert(id.clone(), path);
+        Ok(id)
+    }
+
+    pub fn preview_paths(&self) -> Result<Vec<PathBuf>, CoreError> {
+        let previews = self
+            .previews
+            .read()
+            .map_err(|_| CoreError::internal("Preview registry lock poisoned."))?;
+        Ok(previews.values().cloned().collect())
+    }
+
+    pub fn release_previews(&self) -> Result<(), CoreError> {
+        self.previews
+            .write()
+            .map_err(|_| CoreError::internal("Preview registry lock poisoned."))?
+            .clear();
+        Ok(())
+    }
+
+    fn playback_path(&self, id: &MediaId) -> Result<Option<PathBuf>, CoreError> {
+        if let Some(source) = self.get(id)? {
+            return Ok(Some(source.into_path_buf()));
         }
+        let previews = self
+            .previews
+            .read()
+            .map_err(|_| CoreError::internal("Preview registry lock poisoned."))?;
+        Ok(previews.get(id).cloned())
     }
 
     pub fn register(&self, path: UserMediaPath) -> Result<MediaId, CoreError> {
@@ -122,7 +158,14 @@ impl MediaRegistry {
             .entries
             .write()
             .map_err(|_| CoreError::internal("Media registry lock poisoned."))?;
-        Ok(entries.remove(id).is_some())
+        if entries.remove(id).is_some() {
+            return Ok(true);
+        }
+        let mut previews = self
+            .previews
+            .write()
+            .map_err(|_| CoreError::internal("Preview registry lock poisoned."))?;
+        Ok(previews.remove(id).is_some())
     }
 
     pub fn len(&self) -> Result<usize, CoreError> {
@@ -370,19 +413,19 @@ fn handle_connection(mut stream: TcpStream, state: Arc<ServerState>) {
         return;
     }
     let media_id = MediaId(media_key.to_string());
-    let registered = match state.registry.get(&media_id) {
+    let registered = match state.registry.playback_path(&media_id) {
         Ok(value) => value,
         Err(_) => {
             let _ = write_response(&mut stream, 500, &extra, None);
             return;
         }
     };
-    let Some(user_path) = registered else {
+    let Some(path) = registered else {
         let _ = write_response(&mut stream, 404, &extra, None);
         return;
     };
 
-    let mut file = match File::open(user_path.path()) {
+    let mut file = match File::open(&path) {
         Ok(file) => file,
         Err(_) => {
             let _ = write_response(&mut stream, 404, &extra, None);
@@ -418,10 +461,7 @@ fn handle_connection(mut stream: TcpStream, state: Arc<ServerState>) {
         RangeResolution::Unsatisfiable => (416u16, 0u64, 0u64),
     };
     extra.push(("Accept-Ranges".to_string(), "bytes".to_string()));
-    extra.push((
-        "Content-Type".to_string(),
-        mime_for_path(user_path.path()).to_string(),
-    ));
+    extra.push(("Content-Type".to_string(), mime_for_path(&path).to_string()));
     extra.push(("Content-Length".to_string(), length.to_string()));
     if status == 206 {
         if let RangeResolution::Partial { start, end } = resolution {

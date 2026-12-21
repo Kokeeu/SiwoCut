@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useReducer, useRef } from 'react';
+import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { backend } from '../lib/backend/index.ts';
+import type useProjectState from './useProjectState.ts';
 import type { TauriExportPayload, Unsubscribe } from '../lib/backend/adapter.ts';
 import { exportJobReducer, INITIAL_EXPORT_STATE, type ExportJobState } from '../lib/exportJobState.ts';
 
@@ -11,7 +12,15 @@ export type ExportPayloadFactory = () =>
   | TauriExportPayload
   | Promise<TauriExportPayload>;
 
+export interface ExportTask {
+  label: string;
+  prepare: () => Promise<{ payload: TauriExportPayload; release?: () => void }>;
+}
+
 export interface ExportJobController extends ExportJobState {
+  startBatch: (tasks: ExportTask[]) => Promise<void>;
+  batchLabel: string;
+  loadBatchProject: ExportJobOptions['loadBatchProject'];
   start: (prepareFormData: ExportPayloadFactory) => Promise<void>;
   cancel: () => Promise<void>;
   fail: (error: unknown) => void;
@@ -31,6 +40,7 @@ function isAbortError(error: unknown): boolean {
 }
 
 export interface ExportJobOptions {
+  loadBatchProject?: ReturnType<typeof useProjectState>['loadBatchProject'];
   onSaved?: (savedPath: string) => void;
 }
 
@@ -39,125 +49,101 @@ export default function useExportJob(
   options?: ExportJobOptions,
 ): ExportJobController {
   const [state, dispatch] = useReducer(exportJobReducer, INITIAL_EXPORT_STATE);
-  const jobIdRef = useRef<string | null>(null);
-  const unsubscribeRef = useRef<Unsubscribe | null>(null);
-  const resetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const operationRef = useRef(0);
-  const abortRef = useRef<AbortController | null>(null);
-  const onSavedRef = useRef(options?.onSaved);
-  onSavedRef.current = options?.onSaved;
-
-  const closeSubscription = useCallback(() => {
-    unsubscribeRef.current?.();
-    unsubscribeRef.current = null;
-  }, []);
+  const [batchLabel, setBatchLabel] = useState('');
+  const active = useRef<AbortController | null>(null);
+  const resetTimer = useRef<ReturnType<typeof setTimeout>>();
+  const onSaved = useRef(options?.onSaved);
+  onSaved.current = options?.onSaved;
 
   useEffect(() => () => {
-    operationRef.current += 1;
-    abortRef.current?.abort();
-    closeSubscription();
-    if (resetTimerRef.current) clearTimeout(resetTimerRef.current);
-  }, [closeSubscription]);
+    active.current?.abort();
+    clearTimeout(resetTimer.current);
+  }, []);
 
   const fail = useCallback((error: unknown) => {
-    closeSubscription();
-    jobIdRef.current = null;
     dispatch({ type: 'fail', error: getErrorMessage(error) });
-  }, [closeSubscription]);
+  }, []);
 
-  const finishDownload = useCallback(async (jobId: string, operation: number) => {
-    try {
-      const filename = `siwocut-${exportConfig.resolution}p-${Date.now()}.mp4`;
-      const savedPath = await backend.export.saveExport(jobId, filename);
-      if (operation !== operationRef.current || jobIdRef.current !== jobId) return;
-      closeSubscription();
-      jobIdRef.current = null;
-      if (savedPath === null) {
-        dispatch({ type: 'reset' });
+  const startBatch = useCallback(async (tasks: ExportTask[]) => {
+    if (active.current || !tasks.length) return;
+    clearTimeout(resetTimer.current);
+    for (const [index, task] of tasks.entries()) {
+      const controller = new AbortController();
+      const { signal } = controller;
+      active.current = controller;
+      const label = tasks.length > 1 ? `${index + 1}/${tasks.length} · ${task.label}` : task.label;
+      setBatchLabel(label);
+      dispatch({ type: 'start' });
+      let unsubscribe: Unsubscribe | undefined;
+      let release: (() => void) | undefined;
+      const progress = (value: number) => {
+        if (!signal.aborted && Number.isFinite(value)) dispatch({ type: 'progress', progress: value });
+      };
+      try {
+        let jobId: string;
+        let kind: NonNullable<TauriExportPayload['delivery']>['kind'] | undefined;
+        {
+          const result = await task.prepare();
+          release = result.release;
+          if (signal.aborted) return;
+          kind = result.payload.delivery?.kind;
+          jobId = await backend.export.createJob(result.payload, signal, progress);
+        }
+        if (signal.aborted) return;
+        dispatch({ type: 'processing', progress: 0 });
+        const nativeSave = backend.capabilities.platform === 'android';
+        const ready = new Promise<void>((resolve, reject) => {
+          signal.addEventListener('abort', () => resolve(), { once: true });
+          unsubscribe = backend.export.subscribe(jobId, (update) => {
+            if (signal.aborted) return;
+            if (update.progress !== undefined) progress(update.progress);
+            if (update.status === 'ready') {
+              dispatch({ type: 'downloading' });
+              resolve();
+            } else if (!nativeSave && (update.status === 'error' || update.status === 'cancelled')) {
+              reject(new Error(update.error || 'La exportación se interrumpió.'));
+            }
+          }, (error) => { if (!nativeSave) reject(error); });
+          if (nativeSave) resolve();
+        });
+        // MediaStore completa el guardado aunque la WebView se suspenda.
+        await ready;
+        if (signal.aborted) return;
+        const ext = kind === 'gif' ? 'gif' : kind === 'cover' ? 'png' : 'mp4';
+        const prefix = task.label.replace(/[^a-zA-Z0-9áéíóúñÁÉÍÓÚÑ _-]/g, '').trim().slice(0, 55);
+        const fileName = `${prefix || 'siwocut'}-${exportConfig.resolution}p-${Date.now()}.${ext}`;
+        const saved = await backend.export.saveExport(jobId, fileName);
+        if (signal.aborted) return;
+        if (saved === null) {
+          dispatch({ type: 'reset' });
+          return;
+        }
+        onSaved.current?.(saved);
+      } catch (error) {
+        if (signal.aborted) return;
+        if (isAbortError(error)) dispatch({ type: 'reset' });
+        else fail([label, getErrorMessage(error)].filter(Boolean).join(' · '));
         return;
+      } finally {
+        unsubscribe?.();
+        release?.();
+        if (active.current === controller) active.current = null;
       }
-      onSavedRef.current?.(savedPath);
-      dispatch({ type: 'complete' });
-      resetTimerRef.current = setTimeout(() => dispatch({ type: 'reset' }), 2500);
-    } catch (error) {
-      if (operation !== operationRef.current || jobIdRef.current !== jobId) return;
-      fail(error);
     }
-  }, [exportConfig.resolution, closeSubscription, fail]);
+    dispatch({ type: 'complete' });
+    resetTimer.current = setTimeout(() => dispatch({ type: 'reset' }), 2500);
+  }, [exportConfig.resolution, fail]);
 
-  const start = useCallback(async (prepareFormData: ExportPayloadFactory) => {
-    const operation = operationRef.current + 1;
-    operationRef.current = operation;
-    abortRef.current?.abort();
-    abortRef.current = new AbortController();
-    if (resetTimerRef.current) clearTimeout(resetTimerRef.current);
-    dispatch({ type: 'start' });
-    try {
-      const formData = await prepareFormData();
-      if (operationRef.current !== operation) return;
-      const jobId = await backend.export.createJob(
-        formData,
-        abortRef.current.signal,
-        (fraction) => {
-          if (operationRef.current === operation) {
-            dispatch({ type: 'progress', progress: fraction });
-          }
-        }
-      );
-      if (operationRef.current !== operation) {
-        await backend.export.cancel(jobId).catch(() => {});
-        return;
-      }
-      jobIdRef.current = jobId;
-      dispatch({ type: 'processing', progress: 0 });
-      // En Android el resultado puede llegar con la WebView suspendida, incluso sin el evento ready.
-      const nativeSave = backend.capabilities.platform === 'android';
-      if (nativeSave) void finishDownload(jobId, operation);
-      let rendering = true;
-      unsubscribeRef.current = backend.export.subscribe(
-        jobId,
-        (update) => {
-          if (!rendering || jobIdRef.current !== jobId) return;
-          const progress = Number(update.progress);
-          if (Number.isFinite(progress)) dispatch({ type: 'progress', progress });
-          if (update.status === 'ready') {
-            rendering = false;
-            closeSubscription();
-            dispatch({ type: 'downloading' });
-            if (!nativeSave) void finishDownload(jobId, operation);
-          } else if (update.status === 'error' || update.status === 'cancelled') {
-            fail(new Error(update.error || `La exportación terminó con estado: ${update.status}.`));
-          }
-        },
-        (error) => {
-          if (rendering && !nativeSave && jobIdRef.current === jobId) fail(error);
-        }
-      );
-    } catch (error) {
-      if (operationRef.current !== operation || isAbortError(error)) return;
-      fail(error);
-    }
-  }, [closeSubscription, fail, finishDownload]);
+  const start = useCallback((prepare: ExportPayloadFactory) =>
+    startBatch([{ label: '', prepare: async () => ({ payload: await prepare() }) }]), [startBatch]);
 
   const cancel = useCallback(async () => {
-    operationRef.current += 1;
-    abortRef.current?.abort();
-    abortRef.current = null;
-    const jobId = jobIdRef.current;
-    jobIdRef.current = null;
-    closeSubscription();
-    dispatch({ type: 'reset' });
-    if (!jobId) return;
-    try {
-      await backend.export.cancel(jobId);
-    } catch (error) {
-      dispatch({ type: 'fail', error: getErrorMessage(error, 'No se pudo cancelar la exportación.') });
-    }
-  }, [closeSubscription]);
-
-  const clearError = useCallback(() => {
+    active.current?.abort();
+    active.current = null;
     dispatch({ type: 'reset' });
   }, []);
 
-  return { ...state, start, cancel, fail, clearError };
+  const clearError = useCallback(() => dispatch({ type: 'reset' }), []);
+
+  return { ...state, start, startBatch, batchLabel, loadBatchProject: options?.loadBatchProject, cancel, fail, clearError };
 }

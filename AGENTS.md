@@ -34,6 +34,8 @@ Estas parejas deben permanecer alineadas. Un valor nuevo en un solo lado rompe p
 
 | Tema | Cliente (`client/src/`) | Motor Rust (`crates/`) |
 |---|---|---|
+| Fotogramas clave del video y fondo | `lib/motion.ts`, `ClipMedia.tsx` | `codecut-core/src/model/clip.rs`, `validation.rs`, `pipeline/motion.rs` |
+| Medios derivados de Estudio y formatos de salida | `lib/backend/adapter.ts`, `lib/exportWindow.ts` | `codecut-core/src/pipeline/edits.rs`, `pipeline/delivery.rs`, `export_service.rs` |
 | Velocidades y cadena `atempo` | `lib/speed.ts` | `codecut-core/src/model/speed.rs` |
 | Expresiones FFmpeg de animación | `lib/textAnimations.ts` | `codecut-core/src/model/animation.rs`, `codecut-core/src/pipeline/text_graph.rs` |
 | Tipos `xfade` | `lib/transitions.ts` | `codecut-core/src/model/transition.rs`, `codecut-core/src/pipeline/transitions.rs` |
@@ -56,9 +58,9 @@ Resoluciones de salida: `720`, `1080`, `1440`, `2160`, `2304`. FPS: `24`, `30`, 
 
 El documento con undo vive en `useProjectState` y solo cambia por `reduceProjectDocument`:
 
-`meta/replaced`, `meta/rank-order-updated`, `clip/first-added`, `clip/added`, `clip/deleted`, `clip/duplicated`, `clips/reordered`, `clip/updated`, `clip/trimmed`, `clips/crops-updated`, `clips/audio-normalize-updated`, `clip/color-updated`, `clips/color-applied-all`, `clip/rating-updated`, `ranking/updated`, `audio-clip/added`, `audio-clip/updated`, `audio-clip/trimmed`, `audio-clip/moved`, `audio-clip/deleted`, `image/added`, `image/updated`, `image/deleted`, `image/duplicated`, `images/reordered`, `image/copied-to-all`, `text/added`, `text/updated`, `texts/reordered`, `texts/style-applied`, `text/copied-to-all`, `texts/content-synced`, `texts/batch-updated`, `text/deleted`, `clip/split`, `transition/updated`, `transitions/all-updated`, `template/applied`, `theme/applied`, `document/replaced`.
+`meta/replaced`, `meta/rank-order-updated`, `clip/first-added`, `clip/added`, `clip/deleted`, `clip/duplicated`, `clips/duplicated`, `clips/deleted`, `clips/settings-updated`, `clips/attributes-pasted`, `clip/parts-replaced`, `clips/reordered`, `clip/updated`, `clip/trimmed`, `clips/crops-updated`, `clips/audio-normalize-updated`, `clip/color-updated`, `clips/color-applied-all`, `clip/rating-updated`, `ranking/updated`, `audio/rendered`, `audio-clip/added`, `audio-clip/updated`, `audio-clip/trimmed`, `audio-clip/moved`, `audio-clip/deleted`, `image/added`, `image/updated`, `image/deleted`, `image/duplicated`, `images/reordered`, `image/copied-to-all`, `text/added`, `text/updated`, `texts/reordered`, `texts/style-applied`, `text/copied-to-all`, `texts/content-synced`, `texts/batch-updated`, `text/deleted`, `clip/split`, `transition/updated`, `transitions/all-updated`, `template/applied`, `theme/applied`, `document/replaced`.
 
-Fuera del undo: archivos (registro nativo), reproducción, clip activo, texto, capa de imagen o clip de audio seleccionado, zoom del timeline, `exportConfig` y layout del workspace.
+Fuera del undo: archivos (registro nativo), reproducción, clip activo, selección múltiple de clips y atributos copiados, texto, capa de imagen o clip de audio seleccionado, zoom del timeline, `exportConfig` y layout del workspace.
 
 Invariantes:
 
@@ -67,7 +69,7 @@ Invariantes:
 - El reducer no crea ids ni archivos. Quien despacha la acción prepara el clip.
 - `PROJECT_VERSION` en `projectDefaults.ts` es la versión del documento (`0.23`, compatible con `0.17`–`0.22`). Los archivos y autoguardados pueden guardar `imageAssets` con imágenes repetidas referenciadas en `imageLayers[].src` mediante `inline:<índice>`. `lib/projectImages.ts` las expande antes de editar. La versión de producto del README es independiente.
 - Un archivo de proyecto (`.siwocut`, o `.codecut`/`.json` legacy) no incluye los binarios de video. Revincula por `sourcePath` (o `sourceUri` en Android) sin copiar videos y ofrece *«Re-vincular archivo»* y *«Re-vincular carpeta…»* (`relink_media_folder`, desktop) si falta alguno.
-- Guardado híbrido, autoguardado y caché: los proyectos gestionados se guardan en `app_data_dir/projects/<projectId>/` (`project.json`, `autosave.json`, `cover.jpg`, `assets/<assetId>` para avatares/PNGs de participantes) con índice atómico en `app_data_dir/projects-index.json` (`project_library.rs`), y además pueden guardarse/abrirse archivos ligeros `.siwocut` en cualquier ruta (`Ctrl+S` / `Ctrl+Shift+S`, asociados en el SO desktop vía `fileAssociations`, con asociación legada `.codecut` solo para apertura). Autoguardado ligero (sin `waveform` ni `filmstripBase64`) por proyecto (`projects/<projectId>/autosave.json`) y respaldo global `app_data_dir/autosave.json`. Las vistas cacheadas de medios (`waveform`, `thumbnail`, tiles del timeline) viven en `app_cache_dir/media-cache/` (`media_cache.rs`, tope LRU 256 MB). Preferencias de usuario (`custom-templates`, `custom-themes`, `workspace-layout`): nativas con escritura atómica en `app_data_dir/prefs/` (`commands/prefs.rs`) y migración única desde `localStorage`.
+- Guardado híbrido, autoguardado y caché: los proyectos gestionados se guardan en `app_data_dir/projects/<projectId>/` (`project.json`, `autosave.json`, `cover.jpg`, `assets/<assetId>` para avatares/PNGs de participantes) con índice atómico en `app_data_dir/projects-index.json` (`project_library.rs`), y además pueden guardarse/abrirse archivos ligeros `.siwocut` en cualquier ruta (`Ctrl+S` / `Ctrl+Shift+S`, asociados en el SO desktop vía `fileAssociations`, con asociación legada `.codecut` solo para apertura). Autoguardado ligero (sin `waveform` ni `filmstripBase64`) por proyecto (`projects/<projectId>/autosave.json`) y respaldo global `app_data_dir/autosave.json`. Las vistas cacheadas de medios (`waveform`, `thumbnail`, tiles del timeline) viven en `app_cache_dir/media-cache/` (`media_cache.rs`, tope LRU 256 MiB para los JSON y 1 GiB aparte para las copias MP4 de vista previa). Preferencias de usuario (`custom-templates`, `custom-themes`, `workspace-layout`): nativas con escritura atómica en `app_data_dir/prefs/` (`commands/prefs.rs`) y migración única desde `localStorage`.
 - **Invariante #1 de seguridad en disco:** `UserMediaPath` (videos originales del usuario) es solo lectura y nunca se borra. Solo `ManagedTempDir` (directorio único por job dentro de `temp_root`), `clip-cache/`, `media-cache/` y las carpetas de proyecto confinadas en `app_data_dir/projects/<projectId>/` (bajo borrado explícito `delete_library_project` con validación de ID ASCII) pueden eliminarse.
 
 ## Mapa
@@ -104,7 +106,7 @@ src-tauri/
   src/commands/               comandos IPC finos (media, export, youtube, project, prefs)
   src/android_bridge.rs       puente móvil Tauri hacia `SiwoCutAndroidPlugin.kt` (solo `target_os = "android"`)
   src/events.rs               eventos tipados export-progress, youtube-progress y open-project-requested
-  src/media_cache.rs          caché LRU confinada en app_cache_dir/media-cache/ (256 MB)
+  src/media_cache.rs          caché LRU confinada en app_cache_dir/media-cache/ (256 MiB de metadatos y 1 GiB de copias)
   src/project_library.rs      biblioteca local en app_data_dir/projects/ e índice projects-index.json
   src/state.rs                ensamblaje de AppState, colas, staging binario, rutas autorizadas, pending_open_project y MediaServer
   src/paths.rs                fuentes TTF empaquetadas, sidecars, temp_root, media-cache y write_file_atomic
@@ -132,11 +134,13 @@ Capas de cada clip (compuestas antes del `xfade` para que las transiciones afect
 
 ## IPC Tauri
 
+Estudio usa `create_media_edit` con ID de medio y canal de progreso, `cancel_media_edit` y `voice_recording`. Los derivados en `app_data_dir/generated/` son medios persistentes de solo lectura y se revinculan por ruta. La salida opcional `delivery` solicita un fragmento MP4, portada PNG o GIF. En Android se guardan las imágenes en `Pictures/SiwoCut/`. Los lotes se procesan de forma secuencial en el cliente.
+
 Export (cola de hasta 2 jobs concurrentes, staging binario por job en `ManagedTempDir`):
 
 1. `begin_export_staging` → `{ stagingId }`.
 2. `upload_export_overlay` — payload binario crudo (`tauri::ipc::Request`, `InvokeBody::Raw`) con cabeceras `x-staging-id`, `x-overlay-kind`, `x-overlay-index` en escritorio, o `InvokeBody::Json` (`{ stagingId, kind, index, dataBase64 }`) en Android WebView, con validación previa de firma PNG y cuota total por sesión (512 MB).
-3. `start_export_command` — `{ stagingId, mediaIds, clips, transitions, meta, exportConfig }` → `{ jobId }`.
+3. `start_export_command` — `{ stagingId, mediaIds, clips, transitions, meta, exportConfig, delivery? }` → `{ jobId }`.
 4. Evento tipado `export-progress` + consulta `get_export_job`.
 5. En escritorio, `save_export` abre «Guardar como…» al recibir `ready`. En Android, `android_export.rs` guarda el MP4 en `Movies/SiwoCut/` vía `MediaStore` aunque la WebView esté suspendida. El cliente llama a `save_export` al obtener el ID y espera el resultado. `SiwoCutExportService` mantiene la CPU activa con la pantalla apagada y muestra el progreso. La cancelación usa `cancel_export` o `cancel_export_staging`.
 
@@ -168,6 +172,8 @@ El desarrollador prueba. El agente no escribe tests, no los modifica y no los ej
 Tampoco abre un navegador ni lanza automatización para comprobar el cambio. Eso incluye Playwright, Puppeteer, Cypress, Selenium y cualquier herramienta equivalente, además de `npm run dev`, `npm start`, `vite preview` y `tauri dev`. Esas instancias ocupan puertos y se quedan abiertas. Entrega el cambio y describe qué debe mirar el desarrollador.
 
 ## Atajos del editor
+
+En la pista de video, `Ctrl+clic` alterna clips, `Shift+clic` selecciona un intervalo, `Ctrl+A` marca todos y `Esc` termina la selección. `Alt+←/→` mueve los clips seleccionados. `Ctrl+Alt+C` copia atributos de un clip y `Ctrl+Alt+V` abre el pegado selectivo. En selección múltiple, `Ctrl+D`, `Supr` y `M` actúan sobre el grupo.
 
 `Espacio` play/pausa. `Ctrl+S` guarda el proyecto actual en la biblioteca o en el archivo autorizado. `Ctrl+Shift+S` permite guardar como `.siwocut`. `S` divide el clip activo. `Ctrl+Z` deshace y `Ctrl+Y` o `Ctrl+Shift+Z` rehace el documento completo. `←` `→` avanzan un frame en pausa; con `Shift` saltan 10 frames. `[` `]` van al clip anterior/siguiente. `J` `K` `L` hacen shuttle. `Supr`/`Backspace` borra el texto, la capa de imagen o el clip de audio seleccionado, o pide confirmación para el clip activo. `Ctrl+D` duplica el texto, la capa de imagen o el clip. `I`/`O` marcan inicio/fin del clip en el cabezal. `M` silencia el clip activo. Con un texto o capa de imagen seleccionados, las flechas lo mueven 2 px y `Shift+flechas` 20 px. `?` abre la ayuda.
 

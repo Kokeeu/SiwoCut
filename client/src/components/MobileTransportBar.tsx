@@ -6,7 +6,7 @@ export interface MobileTransportBarProps {
   isPlaying: boolean;
   onPlayPause: () => void;
   onStepFrame?: (direction: number) => void;
-  onSplit: () => void;
+  onSplit?: () => void;
   canUndo: boolean;
   canRedo: boolean;
   onUndo: () => void;
@@ -108,7 +108,7 @@ export default function MobileTransportBar({
         {onStepFrame && (
           <TransportButton onClick={() => onStepFrame(1)} disabled={isPlaying || clipsCount === 0} title="Fotograma siguiente"><StepIcon direction={1} /></TransportButton>
         )}
-        <TransportButton onClick={onSplit} disabled={clipsCount === 0} title="Dividir clip"><SplitIcon /></TransportButton>
+        <TransportButton onClick={onSplit} disabled={!onSplit || clipsCount === 0} title="Dividir clip"><SplitIcon /></TransportButton>
         {onTimelineZoomChange && (
           <TransportButton onClick={() => setShowZoom((open) => !open)} active={showZoom} title="Zoom de la línea de tiempo">
             <svg width="19" height="19" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">

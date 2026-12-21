@@ -46,6 +46,8 @@ export interface ClipTrackProps {
   transitions: TransitionSpec[];
   fileById: Record<string, ProjectMediaFile | undefined>;
   onSelect: (clipId: string) => void;
+  batchIds?: ReadonlySet<string> | null;
+  onToggleSelection?: (clipId: string, range: boolean) => void;
   onSelectText?: (clipId: string, textId: string) => void;
   onSelectImage?: (clipId: string, imageId: string) => void;
   onUpdateImageRange?: (clipId: string, imageId: string, partial: { startOffset?: number; endOffset?: number }) => void;
@@ -150,6 +152,8 @@ const ClipTrack = forwardRef<HTMLDivElement, ClipTrackProps>(function ClipTrack(
     transitions,
     fileById,
     onSelect,
+    batchIds,
+    onToggleSelection,
     onSelectText,
     onSelectImage,
     onUpdateImageRange,
@@ -517,25 +521,27 @@ const ClipTrack = forwardRef<HTMLDivElement, ClipTrackProps>(function ClipTrack(
                       index={i}
                       width={width}
                       file={clip.fileId ? fileById[clip.fileId] : undefined}
-                      isActive={clip.id === activeClipId || clip.id === incomingClipId}
+                      isActive={batchIds ? batchIds.has(clip.id) : clip.id === activeClipId || clip.id === incomingClipId}
+                      batchSelected={batchIds?.has(clip.id)}
+                      onToggleSelection={onToggleSelection}
                       mobile={mobile}
                       mobileSelected={mobileClipSelected && !isPlaying && clip.id === activeClipId}
                       selectedTextId={clip.id === activeClipId ? selectedTextId : null}
                       selectedImageId={clip.id === activeClipId ? selectedImageId : null}
-                      canDelete={!videoLocked && clips.length > 1}
+                      canDelete={!batchIds && !videoLocked && clips.length > 1}
                       onSelect={onSelect}
                       onSelectText={onSelectText}
                       onUpdateTextRange={onUpdateTextRange}
                       onSelectImage={onSelectImage}
                       onUpdateImageRange={onUpdateImageRange}
                       onDelete={onDelete}
-                      onDuplicate={videoLocked ? undefined : onDuplicate}
-                      onTrim={videoLocked ? undefined : onTrimClip}
+                      onDuplicate={batchIds || videoLocked ? undefined : onDuplicate}
+                      onTrim={batchIds || videoLocked ? undefined : onTrimClip}
                       effectivePxPerSec={effectivePxPerSec}
                       overlapLeft={overlapInPx}
                       overlapRight={overlapOutPx}
                     />
-                    {nextClip && !videoLocked && (
+                    {nextClip && !batchIds && !videoLocked && (
                       <div
                         className="relative shrink-0 z-[25]"
                         style={{ width: 0 }}
@@ -562,7 +568,7 @@ const ClipTrack = forwardRef<HTMLDivElement, ClipTrackProps>(function ClipTrack(
               {trailingOffsetPx > 0 && (
                 <div className="shrink-0" style={{ width: `${trailingOffsetPx}px` }} aria-hidden="true" />
               )}
-              {mobile && !videoLocked && onAddClip && (
+              {mobile && !batchIds && !videoLocked && onAddClip && (
                 <button
                   type="button"
                   onClick={onAddClip}

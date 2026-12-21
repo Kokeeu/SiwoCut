@@ -3,6 +3,10 @@ import { renderCollaborativeOverlays } from '../lib/collaborativeRanking.ts';
 import { renderClipImageOverlays } from '../lib/imageLayerOverlay.ts';
 import { renderClipTextBadgeOverlays, type OverlayTextLike } from '../lib/textBadgeOverlay.ts';
 import BottomSheet from './BottomSheet.tsx';
+import ExportOptions, { type ExportChoice } from './ExportOptions.tsx';
+import { DEFAULT_TEXT_STYLE } from '../lib/projectDefaults.ts';
+import { getClipStarts, clipOutputDuration } from '../lib/transitions.ts';
+import { exportWindow } from '../lib/exportWindow.ts';
 import type { ExportJobController } from '../hooks/useExportJob.ts';
 import { backend } from '../lib/backend/index.ts';
 import type { GpuEncoderInfo } from '../lib/backend/adapter.ts';
@@ -123,7 +127,7 @@ export default function ExportButton({
   const config = exportConfig || DEFAULT_EXPORT_CONFIG;
   const isAndroid = backend.capabilities.platform === 'android';
   const preferredGpu = config.hardwareAcceleration ? gpuEncoder : null;
-  const { status, error, progress, start, cancel: cancelExport, fail, clearError } = exportJob;
+  const { status, error, progress, start, cancel: cancelExport, clearError } = exportJob;
   const encodingSummary = getExportEncodingSummary(config);
   const progressLabel = formatProgress(progress);
 
@@ -164,46 +168,68 @@ export default function ExportButton({
     }
   };
 
-  const onExport = async () => {
+  const prepare = async ({ files, clips, audioTrack = [], transitions, meta }: Pick<ExportButtonProps, 'files' | 'clips' | 'audioTrack' | 'transitions' | 'meta'>) => {
+    const ids = new Set(files.filter((file) => file.mediaId).map((file) => file.id));
+    if (clips.some((clip) => !clip.fileId || !ids.has(clip.fileId) || (clip.pip?.enabled && (!clip.pip.fileId || !ids.has(clip.pip.fileId))))
+        || audioTrack.some((item) => !ids.has(item.fileId))) {
+      throw new Error('Faltan medios. Revincula los archivos del proyecto antes de exportar.');
+    }
+    const overlayClips = clips as unknown as Array<{ texts?: OverlayTextLike[] }>;
+    const ratings = () => renderCollaborativeOverlays(meta, clips, config);
+    const images = () => renderClipImageOverlays(clips, config);
+    const texts = () => renderClipTextBadgeOverlays(overlayClips, config, meta);
+    const [ratingOverlayBlobs, imageOverlaysByClip, textOverlaysByClip] = isAndroid && encodingSummary.width >= 2160
+      ? [await ratings(), await images(), await texts()] as const
+      : await Promise.all([ratings(), images(), texts()]);
+    const shared: ExportRequestParams = {
+      files,
+      clips: clips as unknown as ExportSourceClip[],
+      audioTrack,
+      transitions,
+      meta: meta as unknown as ExportMetaInput,
+      exportConfig: { ...config },
+      ratingOverlayBlobs,
+      imageOverlaysByClip,
+      textOverlaysByClip,
+    };
+    return createTauriExportPayload(shared);
+  };
+
+  const onExport = async ({ delivery, title, titleY, projects }: ExportChoice) => {
     if (disabled) return;
     setShowSettings(false);
-
-    const usedFileIds = new Set<string>();
-    clips.forEach((clip) => {
-      if (clip.fileId) usedFileIds.add(clip.fileId);
-      if (clip.pip?.enabled && clip.pip?.fileId) usedFileIds.add(clip.pip.fileId);
-    });
-    audioTrack.forEach((item) => {
-      if (item.fileId) usedFileIds.add(item.fileId);
-    });
-    const missingFiles = files.filter((f) => usedFileIds.has(f.id) && !f.mediaId);
-    if (missingFiles.length > 0) {
-      fail(new Error(isAndroid
-        ? 'Faltan algunos archivos de video. Vuelve a seleccionarlos desde tu galería.'
-        : 'Faltan algunos archivos de video. Vuelve a importarlos con el diálogo nativo o arrastrándolos a la ventana.'));
+    const load = exportJob.loadBatchProject;
+    if (projects && load) {
+      await exportJob.startBatch(projects.map((item) => ({
+        label: item.name,
+        prepare: async () => {
+          const source = await load(item.id);
+          try {
+            return { payload: await prepare(source), release: source.release };
+          } catch (error) {
+            source.release();
+            throw error;
+          }
+        },
+      })));
       return;
     }
-
     await start(async () => {
-      const overlayClips = clips as unknown as Array<{ texts?: OverlayTextLike[] }>;
-      const ratings = () => renderCollaborativeOverlays(meta, clips, config);
-      const images = () => renderClipImageOverlays(clips, config);
-      const texts = () => renderClipTextBadgeOverlays(overlayClips, config, meta);
-      const [ratingOverlayBlobs, imageOverlaysByClip, textOverlaysByClip] = isAndroid && encodingSummary.width >= 2160
-        ? [await ratings(), await images(), await texts()] as const
-        : await Promise.all([ratings(), images(), texts()]);
-      const shared: ExportRequestParams = {
-        files,
-        clips: clips as unknown as ExportSourceClip[],
-        audioTrack,
-        transitions,
-        meta: meta as unknown as ExportMetaInput,
-        exportConfig: { ...config },
-        ratingOverlayBlobs,
-        imageOverlaysByClip,
-        textOverlaysByClip,
-      };
-      return createTauriExportPayload(shared);
+      let output = clips;
+      if (delivery?.kind === 'cover' && title) {
+        const starts = getClipStarts(clips, transitions);
+        output = clips.map((clip, i) => {
+          if (starts[i] > delivery.start || starts[i] + clipOutputDuration(clip) < delivery.start) return clip;
+          return { ...clip, texts: [...(clip.texts ?? []), {
+            ...DEFAULT_TEXT_STYLE, id: 'cover-' + clip.id, text: title, font: 'inter', size: 84,
+            color: '#ffffff', x: 540, y: titleY, align: 'center', bgEnabled: true, bgOpacity: 0.8,
+            bgPaddingX: 32, bgPaddingY: 18, maxWidth: 940, autoFit: true, startOffset: 0, endOffset: null,
+          }] };
+        });
+      }
+      const window = exportWindow(output, transitions, audioTrack, delivery, config.fps);
+      const payload = await prepare({ files, ...window, meta });
+      return { ...payload, delivery: window.delivery };
     });
   };
 
@@ -288,9 +314,7 @@ export default function ExportButton({
           </label>
         )}
       </div>
-      <button type="button" onClick={onExport} disabled={disabled} className="w-full min-h-[48px] py-2 rounded-lg primary-action text-xs disabled:opacity-40 disabled:cursor-not-allowed focus-ring">
-        {isMobileVariant ? 'Iniciar exportación' : 'Exportar'}
-      </button>
+      {showSettings && <ExportOptions clips={clips} transitions={transitions} fps={Number(config.fps)} onExport={onExport} />}
     </>
   );
 

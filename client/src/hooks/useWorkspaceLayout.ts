@@ -4,6 +4,7 @@ import {
   WORKSPACE_LAYOUT_STORAGE_KEY,
   clampLayoutValue,
   sanitizeWorkspaceLayout,
+  type PreviewQuality,
   type WorkspaceLayout,
   type WorkspaceLayoutDimension,
 } from '../lib/workspaceLayout.ts';
@@ -36,6 +37,7 @@ export async function hydrateWorkspaceLayout(): Promise<WorkspaceLayout> {
 }
 
 export interface WorkspaceLayoutController extends WorkspaceLayout {
+  setPreviewQuality: (quality: PreviewQuality) => void;
   setLeftWidth: (value: number) => void;
   setRightWidth: (value: number) => void;
   setTimelineHeight: (value: number) => void;
@@ -99,6 +101,9 @@ export default function useWorkspaceLayout(): WorkspaceLayoutController {
     setLayout((current) => ({ ...current, [key]: WORKSPACE_LAYOUT_DEFAULTS[key] }));
   }, []);
 
+  const setPreviewQuality = useCallback((previewQuality: PreviewQuality) => {
+    setLayout((current) => ({ ...current, previewQuality }));
+  }, []);
   const setLeftWidth = useCallback((value: number) => setDimension('leftWidth', value), [setDimension]);
   const setRightWidth = useCallback((value: number) => setDimension('rightWidth', value), [setDimension]);
   const setTimelineHeight = useCallback((value: number) => setDimension('timelineHeight', value), [setDimension]);
@@ -119,6 +124,7 @@ export default function useWorkspaceLayout(): WorkspaceLayoutController {
 
   return useMemo(() => ({
     ...layout,
+    setPreviewQuality,
     setLeftWidth,
     setRightWidth,
     setTimelineHeight,
@@ -133,6 +139,7 @@ export default function useWorkspaceLayout(): WorkspaceLayoutController {
     resetTimelineHeight,
   }), [
     layout,
+    setPreviewQuality,
     resetLeftWidth,
     resetRightWidth,
     resetTimelineHeight,

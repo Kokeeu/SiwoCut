@@ -13,6 +13,8 @@ export interface ProjectMenuSheetProps {
   onSaveProjectAs: () => unknown | Promise<unknown>;
   onOpenProjectFile: () => unknown | Promise<unknown>;
   onOpenProjects: () => void;
+  onHistory: () => void;
+  onStudio: () => void;
   onReset?: () => void;
 }
 
@@ -27,6 +29,8 @@ export default function ProjectMenuSheet({
   onSaveProjectAs,
   onOpenProjectFile,
   onOpenProjects,
+  onHistory,
+  onStudio,
   onReset,
 }: ProjectMenuSheetProps) {
   const [editingName, setEditingName] = useState(false);
@@ -99,6 +103,8 @@ export default function ProjectMenuSheet({
           {saving ? 'Guardando…' : 'Guardar proyecto'}
         </button>
         <button type="button" className="project-action w-full mt-2 text-ink-muted hover:bg-editor-hover" onClick={() => runAndClose(onSaveProjectAs)} disabled={saving}>{saveAsLabel}</button>
+        <button type="button" className="project-action w-full mt-2 text-signal hover:bg-editor-hover" onClick={() => runAndClose(onStudio)}>Estudio · Movimiento, video y audio</button>
+        <button type="button" className="project-action w-full mt-2 text-signal hover:bg-editor-hover" onClick={() => runAndClose(onHistory)}>Historial de edición</button>
         <div className="border-t border-editor-border my-3 pt-5 grid grid-cols-2 gap-3">
           <button type="button" className="project-action min-h-20 flex-col border border-editor-border bg-editor-hover" onClick={() => runAndClose(onOpenProjects)}>
             <span aria-hidden="true" className="font-mono text-signal">[=]</span> Mis proyectos

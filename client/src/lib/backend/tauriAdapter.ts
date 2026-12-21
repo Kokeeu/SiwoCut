@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core';
+import { Channel, invoke } from '@tauri-apps/api/core';
 import { emit, listen } from '@tauri-apps/api/event';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
@@ -6,6 +6,7 @@ import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import type {
   AppPrefKey,
   BackendAdapter,
+  CacheUsage,
   ExportProgressUpdate,
   HealthInfo,
   MediaCacheEntry,
@@ -15,6 +16,7 @@ import type {
   NativeDropHandlers,
   NativeMediaQuota,
   PickedImageAsset,
+  PreviewProxy,
   ProjectFilePayload,
   ProjectStorageKind,
   ProjectSummary,
@@ -96,6 +98,20 @@ function isAndroidTauriRuntime(): boolean {
 const IS_ANDROID = isAndroidTauriRuntime();
 
 type NativeRegisteredMediaItem = Awaited<ReturnType<typeof commands.registerMediaPaths>>[number];
+
+async function hydrateEdit(item: NativeRegisteredMediaItem): Promise<MediaFileMeta> {
+  const probe = await probeNativeMedia(item.mediaId);
+  if (!probe?.duration) {
+    await callCommand('releaseMedia', item.mediaId).catch(() => {});
+    throw new Error('El medio creado no tiene una duración válida.');
+  }
+  return {
+    ...item, sourceUri: item.sourceUri ?? undefined, duration: probe.duration, hasAudio: probe.hasAudio,
+    mediaType: AUDIO_EXT_RE.test(item.name) ? 'audio' : 'video', thumbnail: null,
+    mediaFingerprint: await getNativeFingerprint(item.mediaId) ?? undefined,
+    waveform: probe.hasAudio ? await extractNativeWaveform(item.mediaId, 200) : null,
+  };
+}
 
 async function fetchHealth(): Promise<HealthInfo> {
   const data = await callCommand<Awaited<ReturnType<typeof commands.getHealth>>>('getHealth');
@@ -404,6 +420,7 @@ async function createExportJob(
       transitions: payload.transitions,
       meta: payload.meta,
       exportConfig: payload.exportConfig,
+      delivery: payload.delivery ?? null,
       stagingId,
     });
     const jobId = (started as unknown as Record<string, unknown>).jobId
@@ -658,6 +675,52 @@ export const tauriBackend: BackendAdapter = {
     ...(IS_ANDROID ? {} : { extractNativeThumbnail }),
     getNativeFingerprint,
     releaseNativeMedia: async (mediaId) => { await callCommand('releaseMedia', mediaId); },
+    async createEdit(mediaId, edit, signal, onProgress) {
+      if (signal.aborted) throw new Error('Edición cancelada.');
+      const channel = new Channel<number>(onProgress);
+      const stop = () => { void invoke('cancel_media_edit', { channelId: channel.id }).catch(() => {}); };
+      signal.addEventListener('abort', stop, { once: true });
+      try {
+        const item = await invoke<NativeRegisteredMediaItem>('create_media_edit', { mediaId, edit, onProgress: channel });
+        return await hydrateEdit(item);
+      } catch (error) {
+        throw asError(error);
+      } finally {
+        signal.removeEventListener('abort', stop);
+      }
+    },
+    async voiceRecording(action, samples) {
+      try {
+        const item = await invoke<NativeRegisteredMediaItem | null>('voice_recording', samples ?? { action });
+        return item ? await hydrateEdit(item) : null;
+      } catch (error) {
+        throw asError(error);
+      }
+    },
+    async preparePreviewProxy(mediaId, quality, signal, onProgress) {
+      if (signal.aborted) throw new Error('Preparación cancelada.');
+      const channel = new Channel<number>(onProgress);
+      const cancel = () => {
+        void callOptionalCommand('cancelPreviewProxy', 'cancel_preview_proxy',
+          { channelId: channel.id }, [channel.id]).catch(() => {});
+      };
+      signal.addEventListener('abort', cancel, { once: true });
+      try {
+        return await invoke<PreviewProxy>('prepare_preview_proxy', { mediaId, quality, onProgress: channel });
+      } catch (error) {
+        throw asError(error);
+      } finally {
+        signal.removeEventListener('abort', cancel);
+      }
+    },
+    async managePreviewCache(group) {
+      const clear = group ?? null;
+      try {
+        return await callOptionalCommand<CacheUsage>('managePreviewCache', 'manage_preview_cache', { clear }, [clear]);
+      } catch (error) {
+        throw asError(error);
+      }
+    },
     getMediaCache,
     putMediaCache,
   },

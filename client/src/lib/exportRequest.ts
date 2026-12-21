@@ -44,6 +44,7 @@ export interface ExportSourceText {
 
 export interface ExportSourceClip {
   id: string;
+  motion?: import('./motion.ts').MotionPoint[];
   fileId: string;
   sourceStart: number;
   sourceEnd: number;
@@ -116,6 +117,7 @@ export function buildExportClips(
       sourceEnd: clip.sourceEnd,
       introEnd: clip.introEnd,
       videoLayout: clip.videoLayout,
+      ...(clip.motion?.length ? { motion: clip.motion } : {}),
       speed: clip.speed || 1,
       duration: (clip.sourceEnd - clip.sourceStart) / (clip.speed || 1),
       transform: clip.transform || { x: 0, y: 0, scale: 1 },

@@ -5,6 +5,7 @@ import {
   useLayoutEffect,
   useRef,
   type ComponentProps,
+  type ReactNode,
   type CSSProperties,
 } from 'react';
 import ResizeHandle from './ResizeHandle.tsx';
@@ -22,6 +23,8 @@ export type TimelineDockRulerProps = ComponentProps<typeof TimelineRuler>;
 export type TimelineDockTrackProps = ComponentProps<typeof ClipTrack>;
 
 export interface TimelineDockProps {
+  selectionBar?: ReactNode;
+  onBeginSelection?: () => void;
   projectKey: string;
   prefs: TimelinePrefs;
   fps: number;
@@ -163,6 +166,10 @@ export default function TimelineDock(props: TimelineDockProps) {
         <div className="flex items-center shrink-0 h-9 bg-editor-surface text-ink-muted select-none">
           <button type="button" className="font-mono text-xs text-ink h-full px-3 focus-ring" onClick={openTools} aria-label="Pistas y ritmo">Pistas ▾</button>
           <button type="button" className="h-full px-2 text-xs text-signal focus-ring" onClick={addMark} aria-label="Añadir o quitar marcador manual">+ Marca</button>
+          {props.onBeginSelection && (
+            <button type="button" className="h-full px-2 text-xs font-medium text-signal focus-ring"
+              onClick={props.onBeginSelection} aria-label="Seleccionar varios clips">Elegir</button>
+          )}
           <ResizeHandle
             orientation="horizontal" reverse mobilePercent value={mobilePercent}
             min={min} max={max} onChange={onMobilePercentChange}
@@ -189,7 +196,7 @@ export default function TimelineDock(props: TimelineDockProps) {
           />
         </div>
       )}
-      {!isMobile && <TransportBar {...transport} onTracks={openTools} onMarker={addMark} />}
+      {!isMobile && (props.selectionBar ?? <TransportBar {...transport} onTracks={openTools} onMarker={addMark} onBeginSelection={props.onBeginSelection} />)}
       {toolsOpen && <TimelineTools key={props.projectKey} dock={props} close={closeTools} />}
       {isMobile && preview?.frame && <TrimFrame key={preview.frame.url} {...preview.frame} />}
       <div ref={surfaceRef} className={['relative flex flex-col flex-1 min-h-0', isMobile ? 'touch-none select-none' : ''].join(' ')}>

@@ -18,6 +18,7 @@ import type { ClipImageLayer } from '../lib/imageLayers.ts';
 import type { AudioSpec, TransformSpec } from '../lib/projectDefaults.ts';
 import type { ProjectClip, ProjectMeta, ProjectText } from '../lib/projectDocument.ts';
 import type { ProjectMediaFile } from '../hooks/useProjectState.ts';
+import type { PreviewQuality } from '../lib/workspaceLayout.ts';
 
 export interface VideoPreviewHandle {
   seekTo: (offsetWithinClip: number) => void;
@@ -41,6 +42,8 @@ export interface VideoPreviewNextClip {
 }
 
 export interface VideoPreviewProps {
+  previewQuality?: PreviewQuality;
+  onPlaybackError?: (url: string) => void;
   clip: ProjectClip | null | undefined;
   fileUrl: string | null | undefined;
   nextClip?: VideoPreviewNextClip | null;
@@ -261,6 +264,7 @@ const VideoPreview = forwardRef<VideoPreviewHandle, VideoPreviewProps>(function 
     meta, onTransformChange, selectedTextId, onSelectText, onUpdateText, onDuplicateText, onDeleteText,
     selectedImageId, onSelectImage, onUpdateImage, onDuplicateImage, onDeleteImage, onReorderImage,
     currentOffset, files, showGuides, showSafeZone = false, incoming,
+    previewQuality = 100, onPlaybackError,
     showMobileOverlay = false,
   },
   ref
@@ -315,6 +319,10 @@ const VideoPreview = forwardRef<VideoPreviewHandle, VideoPreviewProps>(function 
 
   const curClipId = clip?.id ?? null;
   const standbyTargetId = incoming?.clip?.id ?? nextClip?.clip?.id ?? null;
+  const pipId = clip?.pip?.fileId;
+  const pipUrl = pipId && files?.find((file) => file.id === pipId)?.url;
+  const standbyPipId = (incoming?.clip ?? nextClip?.clip)?.pip?.fileId;
+  const standbyPipUrl = standbyPipId && files?.find((file) => file.id === standbyPipId)?.url;
 
   const [deckState, setDeckState] = useState<DeckAssignmentState>({
     activeSlot: 0,
@@ -537,6 +545,7 @@ const VideoPreview = forwardRef<VideoPreviewHandle, VideoPreviewProps>(function 
       if (pv && pv.paused) pv.play().catch(() => {});
     };
     const applySeek = () => {
+      if (v.playbackRate !== rate) v.playbackRate = rate;
       const targetOffset = Math.max(0, offsetRef.current || 0);
       const tt = (clip.sourceStart ?? 0) + targetOffset;
       const tolerance = !v.paused ? 0.18 : 0.04;
@@ -592,7 +601,7 @@ const VideoPreview = forwardRef<VideoPreviewHandle, VideoPreviewProps>(function 
     const v = videoRef.current;
     if (!v || !clip) return;
     paintBackgroundFrame(bgCanvasRef.current, v, clip);
-  }, [clip?.id, clip?.sourceStart, clip?.crop, clip?.videoLayout, meta?.blurEnabled, meta?.background?.mode, activeSlot]);
+  }, [clip?.id, clip?.sourceStart, clip?.crop, clip?.videoLayout, meta?.blurEnabled, meta?.background?.mode, activeSlot, previewQuality]);
 
   useEffect(() => {
     const v = videoRef.current;
@@ -623,7 +632,7 @@ const VideoPreview = forwardRef<VideoPreviewHandle, VideoPreviewProps>(function 
     }
     pv.addEventListener('loadedmetadata', syncPip, { once: true });
     return () => pv.removeEventListener('loadedmetadata', syncPip);
-  }, [clip?.pip?.enabled, clip?.pip?.fileId, clip?.id, clip?.speed, activeSlot]);
+  }, [clip?.pip?.enabled, clip?.pip?.fileId, clip?.id, clip?.speed, activeSlot, pipUrl]);
 
   const transStyles = useMemo(
     () => (incoming ? getPreviewTransitionStyles(incoming.type, incoming.progress) : null),
@@ -796,34 +805,36 @@ const VideoPreview = forwardRef<VideoPreviewHandle, VideoPreviewProps>(function 
       const gain = transStylesRef.current ? transStylesRef.current.audioIn : 1;
       const syncTolerance = isPlayingRef.current ? 0.12 : 0.03;
       const paint = () => paintBackgroundFrame(inBgCanvasRef.current, iv, inClip);
+      const pip = inPipRef.current;
+      const syncIncomingPip = () => {
+        if (!pip || pip.readyState < 1) return;
+        const offset = Math.max(0, incomingRef.current?.sourceOffset ?? startOffset);
+        if (Math.abs(pip.currentTime - offset) > syncTolerance) pip.currentTime = offset;
+        if (pip.playbackRate !== rate) pip.playbackRate = rate;
+        if (isPlayingRef.current && pip.paused) pip.play().catch(() => {});
+      };
 
       const syncIncoming = () => {
         if (Math.abs(iv.currentTime - tt) > syncTolerance) {
           iv.currentTime = tt;
-          if (inPipRef.current) inPipRef.current.currentTime = startOffset;
         }
         if (iv.playbackRate !== rate) iv.playbackRate = rate;
-        if (inPipRef.current && inPipRef.current.playbackRate !== rate) inPipRef.current.playbackRate = rate;
+        syncIncomingPip();
         const desiredGain = (audio.volume ?? 1) * clipAudioGain(audio, startOffset, inClip) * gain;
         applyVideoAudioGain(iv, desiredGain, Boolean(audio.mute), isPlayingRef.current);
         paint();
         if (isPlayingRef.current && iv.paused) {
           iv.play().catch(() => {});
-          inPipRef.current?.play?.().catch(() => {});
         }
       };
 
+      pip?.addEventListener('loadedmetadata', syncIncomingPip, { once: true });
       iv.addEventListener('loadeddata', paint);
       iv.addEventListener('seeked', paint);
-      if (iv.readyState >= 1) {
-        syncIncoming();
-        return () => {
-          iv.removeEventListener('loadeddata', paint);
-          iv.removeEventListener('seeked', paint);
-        };
-      }
-      iv.addEventListener('loadedmetadata', syncIncoming, { once: true });
+      if (iv.readyState >= 1) syncIncoming();
+      else iv.addEventListener('loadedmetadata', syncIncoming, { once: true });
       return () => {
+        pip?.removeEventListener('loadedmetadata', syncIncomingPip);
         iv.removeEventListener('loadedmetadata', syncIncoming);
         iv.removeEventListener('loadeddata', paint);
         iv.removeEventListener('seeked', paint);
@@ -886,6 +897,8 @@ const VideoPreview = forwardRef<VideoPreviewHandle, VideoPreviewProps>(function 
     nextClip?.clip?.videoLayout,
     nextClip?.clip?.pip?.enabled,
     nextClip?.clip?.pip?.fileId,
+    standbyPipUrl,
+    previewQuality,
     nextClip?.fileUrl,
     meta?.blurEnabled,
     meta?.background?.mode,
@@ -1454,6 +1467,8 @@ const VideoPreview = forwardRef<VideoPreviewHandle, VideoPreviewProps>(function 
                   {slotClip && slotFileUrl ? (
                     <ClipMedia
                       clip={slotClip}
+                      previewQuality={previewQuality}
+                      onPlaybackError={onPlaybackError}
                       fileUrl={slotFileUrl}
                       videoRef={slotVideoRef}
                       bgCanvasRef={slotBgRef}

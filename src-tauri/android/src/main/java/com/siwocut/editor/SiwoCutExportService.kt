@@ -113,7 +113,7 @@ class SiwoCutExportService : Service() {
                 active.remove(args.token)
                 if (active.isEmpty()) finishService()
                 if (args.status == "done") {
-                    post(RESULT, notification("Video guardado", "[OK] Movies/SiwoCut", false))
+                    post(RESULT, notification("Archivo guardado", "Disponible en la galería de SiwoCut", false))
                 } else if (args.status == "error") {
                     post(RESULT, notification("Exportación fallida", "[!] Abre SiwoCut para revisar el error", false))
                 }
@@ -142,7 +142,7 @@ class SiwoCutExportService : Service() {
             "saving" -> "[##########] Guardando en la galería"
             else -> bar
         }
-        val title = if (active.size > 1) "Exportando ${active.size} videos" else "Exportando video"
+        val title = if (active.size > 1) "Exportando ${active.size} archivos" else "Exportando archivo"
         return notification(title, line, true)
     }
 

@@ -13,6 +13,7 @@ export interface CanvasClipStatus {
 
 export interface CanvasWorkspaceProps {
   children?: ReactNode;
+  previewSettings?: ReactNode;
   activeFileName: string | null;
   activeClipIndex: number;
   clipsCount: number;
@@ -80,6 +81,7 @@ function StatusPill({ tone = 'neutral', children }: { tone?: StatusPillTone; chi
 
 export default function CanvasWorkspace({
   children,
+  previewSettings,
   activeFileName,
   activeClipIndex,
   clipsCount,
@@ -96,6 +98,7 @@ export default function CanvasWorkspace({
       <section className="isolate flex-1 min-h-0 flex flex-col bg-black overflow-hidden" aria-label="Lienzo">
         <div className="flex-1 min-h-0 flex items-center justify-center overflow-hidden relative bg-black">
           {children}
+          {previewSettings}
         </div>
       </section>
     );
@@ -124,7 +127,7 @@ export default function CanvasWorkspace({
         </div>
 
         {clipStatus && (
-          <div className="hidden lg:flex items-center gap-1 shrink-0" aria-live="off">
+          <div className="hidden lg:flex min-w-0 items-center gap-1 overflow-hidden" aria-live="off">
             <StatusPill>
               <span className="tabular-nums">{formatClipTime(clipStatus.current)} / {formatClipTime(clipStatus.duration)}</span>
             </StatusPill>
@@ -136,6 +139,7 @@ export default function CanvasWorkspace({
         )}
 
         <div className="flex items-center gap-1.5 shrink-0">
+          {previewSettings}
           {onToggleSafeZone && (
             <button
               type="button"

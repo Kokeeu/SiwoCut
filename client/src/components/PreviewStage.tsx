@@ -1,6 +1,9 @@
 import { memo, useMemo, type Ref } from 'react';
 import CanvasWorkspace, { type CanvasClipStatus } from './CanvasWorkspace.tsx';
 import VideoPreview from './VideoPreview.tsx';
+import PreviewSettings from './PreviewSettings.tsx';
+import usePreviewProxies from '../hooks/usePreviewProxies.ts';
+import type { PreviewQuality } from '../lib/workspaceLayout.ts';
 import { usePlaybackClockSnapshot } from '../hooks/usePlaybackGlobalTime.ts';
 import { getPlaybackTiming, globalTimeFromClipOffset, resolvePlayback, type TransitionSpec } from '../lib/transitions.ts';
 import { hasCrop } from '../lib/crop.ts';
@@ -31,6 +34,10 @@ export interface PreviewNextClip {
 }
 
 export interface PreviewStageProps {
+  previewQuality: PreviewQuality;
+  onPreviewQualityChange: (value: PreviewQuality) => void;
+  onOpenPreviewSettings: () => void;
+  exporting: boolean;
   previewRef?: Ref<VideoPreviewHandle>;
   clips: ProjectClip[];
   transitions: TransitionSpec[];
@@ -65,9 +72,13 @@ export interface PreviewStageProps {
 
 export default memo(function PreviewStage({
   previewRef,
+  previewQuality,
+  onPreviewQualityChange,
+  onOpenPreviewSettings,
+  exporting,
   clips,
   transitions,
-  fileById,
+  fileById: originalById,
   files,
   activeClip,
   activeClipIndex,
@@ -95,6 +106,13 @@ export default memo(function PreviewStage({
   onPlayStateChange,
   mobile = false,
 }: PreviewStageProps) {
+  const { previewFiles, status, onPlaybackError, stop, resume } = usePreviewProxies(
+    files, clips, previewQuality, isPlaying, exporting,
+  );
+  const fileById = useMemo(() => previewFiles === files
+    ? originalById
+    : Object.fromEntries(previewFiles.map((file) => [file.id, file])),
+  [previewFiles, files, originalById]);
   const clock = usePlaybackClockSnapshot();
   const timing = useMemo(() => getPlaybackTiming(clips, transitions), [clips, transitions]);
   const globalTime = clock.clipId
@@ -144,6 +162,10 @@ export default memo(function PreviewStage({
 
   return (
     <CanvasWorkspace
+      previewSettings={(
+        <PreviewSettings quality={previewQuality} onChange={onPreviewQualityChange} onOpen={onOpenPreviewSettings}
+          status={status} onStop={stop} onResume={resume} mobile={mobile} />
+      )}
       activeFileName={previewFile?.name || null}
       activeClipIndex={playback.index >= 0 ? playback.index : activeClipIndex}
       clipsCount={clips.length}
@@ -179,7 +201,9 @@ export default memo(function PreviewStage({
         onDeleteImage={onDeleteImage}
         onReorderImage={onReorderImage}
         currentOffset={previewOffset}
-        files={files}
+        files={previewFiles}
+        previewQuality={previewQuality}
+        onPlaybackError={onPlaybackError}
         showGuides={showGuides}
         showSafeZone={showSafeZone}
         incoming={incoming}

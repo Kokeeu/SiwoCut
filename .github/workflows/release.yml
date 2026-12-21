@@ -441,21 +441,22 @@ jobs:
 
           ### Novedades
 
-          - Se corrigió un fallo que podía cortar el MP4 antes del último clip cuando había varios fundidos seguidos.
-          - Antes de mostrar el 100 %, SiwoCut comprueba la duración del video y del audio. Si falta una parte, avisa y evita guardar el archivo incompleto.
-          - En escritorio se ajustó el uso del procesador y se evitó codificar copias adicionales de los clips en 2160 × 3840 y 2304 × 4096. La aceleración por hardware sigue siendo opcional.
+          - **Vista previa.** Elige 75 %, 50 % o 25 % para editar con copias locales de menor resolución. Puedes consultar y vaciar la caché. La exportación usa los archivos originales.
+          - **Edición de varios clips.** Selecciona un grupo para moverlo, duplicarlo o cambiar el volumen y la velocidad. También puedes copiar atributos entre clips y volver a cualquiera de los últimos 80 pasos del historial.
+          - **Estudio.** Anima el encuadre y la opacidad con fotogramas clave, congela un fotograma o invierte un clip. Puedes grabar voz, extraer audio, añadir efectos y revisar los silencios antes de quitarlos.
+          - **Exportación.** Guarda un fragmento MP4, una portada PNG o un GIF de hasta 12 segundos. También puedes exportar varios proyectos guardados en la biblioteca, uno tras otro.
 
-          Para probar la versión, exporta un proyecto con tres clips y dos fundidos. Comprueba que el último clip se vea y se escuche hasta el final y compara la duración del MP4 con la línea de tiempo.
+          Consulta la [guía de uso](https://github.com/Kokeeu/SiwoCut/blob/v0.21.0/docs/USO.md) para empezar a editar.
 
           Verifica las descargas con `SHA256SUMS.txt`. SiwoCut se distribuye bajo licencia **GPL-3.0-only**. Los binarios incluidos conservan sus licencias originales.
           EOF
 
-          if [[ "$GITHUB_EVENT_NAME" == "push" && "$GITHUB_REF" == "refs/tags/v0.20.6-beta.1" ]]; then
+          if [[ "$GITHUB_EVENT_NAME" == "push" && "$GITHUB_REF" == "refs/tags/v0.21.0" ]]; then
             test -s release-assets/siwocut-android-arm64-release-signed.apk
             (cd release-assets && sha256sum --check SHA256SUMS.txt)
             gh release create "$TAG_NAME" release-assets/* \
-              --verify-tag --prerelease --latest=false \
-              --title "SiwoCut 9:16 ${TAG_NAME} · Versión de prueba" \
+              --verify-tag --latest \
+              --title "SiwoCut 9:16 ${TAG_NAME}" \
               --notes-file "$NOTES_FILE"
           elif gh release view "$TAG_NAME" >/dev/null 2>&1; then
             gh release upload "$TAG_NAME" release-assets/* --clobber

@@ -50,9 +50,23 @@ El [cliente](../client/src/lib/exportRequest.ts) prepara los PNG de uno en uno y
 
 ## Flujo de medios
 
+`StudioDialog` reúne las herramientas de movimiento, video y audio. `clip.motion` contiene hasta 12 posiciones normalizadas por duración de fuente. `motion.ts` y `pipeline/motion.rs` interpolan los mismos valores después del fondo y el video base, antes de componer las capas. La caché de la base se puede reutilizar al modificar la curva. El efecto se aplica tanto a clips nuevos como a clips recuperados de caché.
+
+`create_media_edit` resuelve el ID registrado y trabaja en un `ManagedTempDir`. `pipeline/edits.rs` genera una congelación, una reversa por bloques o audio con velocidad y filtros. `voice_recording` recibe PCM mono de 24 kHz por IPC binario en escritorio. En Android utiliza `MediaRecorder` con permiso de micrófono solicitado al comenzar. Solo las tomas aceptadas y las ediciones completadas pasan a `app_data_dir/generated/` con nombre único. Se registran como medios persistentes de solo lectura, independientes de la caché y de las carpetas de proyectos.
+
+`useExportJob` procesa los lotes secuencialmente y libera los registros de medios de cada proyecto al terminar. `exportWindow.ts` conserva los clips que intervienen en la salida y los solapamientos efectivos. Si el fragmento MP4 lleva pista independiente conserva el montaje completo para mantener la mezcla. `pipeline/delivery.rs` convierte el MP4 temporal validado al formato elegido dentro de la cola y antes de publicar `ready`. Android elige la colección de MediaStore según la extensión de la salida nativa.
+
 Lectura directa desde disco registrada en `codecut-media-server` (token 256 bits, `mediaId` opaco, `Range` 206), hasta `50` archivos de video y `120` clips. En escritorio no existe tope artificial de `1 GB` por video local (solo validación de archivo legible y no vacío). En Android, `pick_native_media` usa `ACTION_OPEN_DOCUMENT` (`SiwoCutAndroidPlugin.kt`) para obtener permisos SAF persistibles, resuelve `content://` en caché confinada (`siwocut-saf-cache`, presupuesto de `2 GB` con evicción LRU que protege medios activos y copias `.tmp`, y aviso suave en UI desde `1.5 GB`) sin tocar los originales de la galería y guarda los MP4 finales en `Movies/SiwoCut/` vía `MediaStore`.
 
 Los metadatos derivados pesados (`duration`, `thumbnail`, `waveform` y tiles JPEG del timeline) se almacenan aparte en `app_cache_dir/media-cache/` (`src-tauri/src/media_cache.rs`, índice SHA-256 por `mediaFingerprint`, tope LRU de `256 MB`, escritura atómica). El documento conserva todos los archivos del pool, enlaza clips y PIP por `fileId` estable (manteniendo `fileName` como respaldo para proyectos `0.17`/`0.18`), guarda `exportConfig` y metadatos del documento (`projectId`, `name`, `createdAt`, `updatedAt`) fuera del undo, y saca `waveform`/`filmstripBase64` del autoguardado. Todas las escrituras de proyecto y autoguardado usan `paths::write_file_atomic`, y `write_project_path` restringe el guardado directo a rutas autorizadas en la sesión actual.
+
+## Copias de vista previa
+
+`workspace-layout.previewQuality` admite 25, 50, 75 y 100. Al 100 se usan los originales. Para el resto, `usePreviewProxies` pide una copia por medio de video utilizado por clips o PIP, en serie. `PreviewStage` sustituye solo las URL del lienzo al pausar. Los archivos del proyecto, el reproductor de la biblioteca, la pista de audio independiente y el exportador conservan las referencias originales.
+
+`prepare_preview_proxy` recibe un `mediaId`, el porcentaje y un `Channel<u8>` para el progreso. `cancel_preview_proxy` identifica la operación por el canal. El motor genera un MP4 H.264 con audio AAC opcional en `ManagedTempDir` y comprueba su duración. Tras verificar que la fuente no cambió, se publica en `media-cache/preview-<hash>.mp4`. La clave incluye ruta canónica, tamaño, fecha de modificación, porcentaje y versión del formato. El límite LRU de 1 GiB es independiente del de miniaturas. `MediaRegistry` reserva los identificadores de copia para HTTP Range y los excluye de la resolución de entradas de exportación.
+
+`manage_preview_cache` acepta una categoría opcional para vaciar (`media`, `proxies` o `clips`). Sin categoría solo consulta el tamaño. La limpieza, la preparación y el arranque de una exportación se sincronizan en `PreviewJobs`. Se excluyen temporales, enlaces, medios registrados y archivos fuera de las carpetas de caché.
 
 ## Biblioteca local, `.siwocut` y re-vinculación
 

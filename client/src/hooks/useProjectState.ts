@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type SetStateAction } from 'react';
 import useUndoableState, { type StateUpdater } from './useUndoableState.ts';
+import { historyBatchKey } from '../lib/editHistory.ts';
+import { MAX_VIDEO_CLIPS, moveSelection, textStyle, type ClipAttribute, type CopiedAttributes, type SelectionSettings } from '../lib/clipSelection.ts';
+import useToast from './useToast.ts';
+import { normalizeMotion, sliceMotion, type MotionPoint } from '../lib/motion.ts';
+import { frozenClip, slicePart, type Interval } from '../lib/clipEdits.ts';
 import {
   DEFAULT_AUDIO,
   DEFAULT_META,
@@ -151,6 +156,7 @@ export interface SavedProjectFileEntry {
 }
 
 export interface SavedProjectClip {
+  motion?: MotionPoint[];
   fileId?: string;
   fileName?: string;
   sourceStart?: number;
@@ -232,17 +238,21 @@ interface ResolvedNativeMedia extends MediaFileMeta {
   thumbnail: string | null;
 }
 
-const TEXT_STYLE_KEYS = [
-  'x', 'y', 'size', 'font', 'fontWeight', 'color', 'align', 'animation', 'outAnimation',
-  'bgEnabled', 'bgColor', 'bgPadding', 'bgPaddingX', 'bgPaddingY', 'bgRadius', 'bgOpacity',
-  'bgBorderWidth', 'bgBorderColor', 'bgAccentBar', 'bgAccentColor',
-  'badgeStyle', 'badgeSubtitlePosition',
-  'strokeEnabled', 'strokeColor', 'strokeWidth',
-  'shadowEnabled', 'shadowColor', 'shadowBlur', 'shadowOffsetX', 'shadowOffsetY',
-  'gradientEnabled', 'gradientColor',
-  'rotation', 'uppercase', 'letterSpacing', 'lineHeight', 'maxWidth', 'autoFit',
-  'karaokeColor', 'karaokeBgEnabled', 'karaokeBgColor',
-] as const;
+function duplicateClip(source: ProjectClip): ProjectClip {
+  return {
+    ...source,
+    id: nextId('clip'),
+    imageLayers: (source.imageLayers || []).map((layer) => ({ ...layer, id: nextId('img') })),
+    texts: (source.texts || []).map((text) => ({ ...text, id: nextId('text') })),
+    transform: { ...(source.transform || DEFAULT_TRANSFORM) },
+    crop: normalizeCrop(source.crop),
+    audio: { ...(source.audio || DEFAULT_AUDIO) },
+    pip: { ...(source.pip || DEFAULT_PIP) },
+    collaborativeRating: source.collaborativeRating
+      ? { ...source.collaborativeRating, scores: { ...(source.collaborativeRating.scores || {}) } }
+      : null,
+  };
+}
 
 function createProjectId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -534,6 +544,7 @@ export default function useProjectState() {
     });
   }, []);
   const [doc, setDoc, undo] = useUndoableState<ProjectDocument>(createEmptyDocument());
+  const { reset: resetHistory, exclude: excludeHistory } = undo;
   const { clips, transitions, meta } = doc;
   const audioTrack = useMemo(() => normalizeAudioTrack(doc.audioTrack), [doc.audioTrack]);
   const [activeClipId, setActiveClipId] = useState<string | null>(null);
@@ -603,9 +614,13 @@ export default function useProjectState() {
   }, [activeClipId]);
 
   useLayoutEffect(() => {
+    if (selectedAudioClipId && !audioTrack.some((item) => item.id === selectedAudioClipId)) {
+      setSelectedAudioClipId(null);
+    }
     if (clips.length === 0) {
       if (activeClipId !== null) setActiveClip(null, 0);
       if (selectedTextId !== null) setSelectedTextId(null);
+      if (selectedImageId !== null) setSelectedImageId(null);
       return;
     }
     const current = clips.find((clip) => clip.id === activeClipId);
@@ -621,9 +636,6 @@ export default function useProjectState() {
     }
     if (selectedTextId && !(current.texts || []).some((text) => text.id === selectedTextId)) {
       setSelectedTextId(null);
-    }
-    if (selectedAudioClipId && !audioTrack.some((item) => item.id === selectedAudioClipId)) {
-      setSelectedAudioClipId(null);
     }
     if (selectedImageId && !(current.imageLayers || []).some((layer) => layer.id === selectedImageId)) {
       setSelectedImageId(null);
@@ -660,7 +672,9 @@ export default function useProjectState() {
     action: ProjectAction | ((previous: ProjectDocument) => ProjectAction),
     tag?: string | null,
   ) => {
-    setDoc((previous) => reduceProjectDocument(previous, typeof action === 'function' ? action(previous) : action), tag);
+    const entry = tag || (typeof action !== 'function' && action.type === 'ranking/updated' ? 'ranking' : 'meta');
+    const batchKey = historyBatchKey(entry, typeof action === 'function' ? null : action);
+    setDoc((previous) => reduceProjectDocument(previous, typeof action === 'function' ? action(previous) : action), entry, batchKey);
     setIsDirty(true);
   }, [setDoc]);
 
@@ -676,9 +690,19 @@ export default function useProjectState() {
     const pendingNames = new Set(currentFiles.filter((f) => f._pending).map((f) => f.name));
     const replacements = metas.filter((m) => pendingNames.has(m.name || ''));
     const additions = metas.filter((m) => !pendingNames.has(m.name || ''));
-    const availableSlots = Math.max(0, MAX_MEDIA_FILES - currentFiles.length);
-    const acceptedMetas = [...replacements, ...additions.slice(0, availableSlots)];
-    const rejectedMetas = additions.slice(availableSlots);
+    let availableVideos = MAX_MEDIA_FILES - currentFiles.filter((item) => item.mediaType !== 'audio').length;
+    const availableSlots = MAX_MEDIA_FILES + MAX_AUDIO_TRACK_CLIPS - currentFiles.length;
+    const acceptedMetas = [...replacements];
+    const rejectedMetas: AddedMediaMeta[] = [];
+    for (const item of additions) {
+      const video = item.mediaType !== 'audio' && !isAudioFileName(item.name ?? '');
+      if (acceptedMetas.length - replacements.length >= availableSlots || (video && availableVideos <= 0)) {
+        rejectedMetas.push(item);
+      } else {
+        acceptedMetas.push(item);
+        if (video) availableVideos--;
+      }
+    }
     rejectedMetas.forEach((m) => {
       if (m.mediaId) releaseNative(m);
       else if (m.url && m.url.startsWith('blob:')) URL.revokeObjectURL(m.url);
@@ -785,9 +809,16 @@ export default function useProjectState() {
     return source ? copyCollaborativeStyle(prepared, source) : prepared;
   }, [meta, clips, fileById]);
 
+  const toast = useToast();
+  const canInsertClip = useCallback(() => {
+    if (clips.length < MAX_VIDEO_CLIPS) return true;
+    toast.info(`El proyecto admite hasta ${MAX_VIDEO_CLIPS} clips.`);
+    return false;
+  }, [clips.length, toast]);
+
   const handleAddClip = useCallback((fileId: string) => {
     const f = fileById[fileId];
-    if (!f || !f.duration || f._pending) return;
+    if (!f || !f.duration || f._pending || !canInsertClip()) return;
     const base: ProjectClip = makeClip(fileId, f.duration - 0.01);
     let clip: ProjectClip = base;
     if (activeTemplate?.collaborativeRanking) {
@@ -805,15 +836,70 @@ export default function useProjectState() {
     }
     dispatchDocument({ type: 'clip/added', clip }, 'add-clip');
     setActiveClip(clip.id, 0);
-  }, [fileById, meta.themeId, meta.rankOrder, activeTemplate, clips, prepareCollaborativeClip, dispatchDocument, setActiveClip]);
+  }, [fileById, meta.themeId, meta.rankOrder, activeTemplate, clips, prepareCollaborativeClip, dispatchDocument, setActiveClip, canInsertClip]);
 
   const handlePrepareCollaborativeClips = useCallback(() => {
     if (!meta.collaborativeRanking?.enabled) return;
     const nextClips = clips.map((clip) => (
       clip.collaborativeRating || clip.templatePhase === 'intro' ? clip : prepareCollaborativeClip(clip)
     ));
-    dispatchDocument({ type: 'template/applied', clips: nextClips, meta });
+    dispatchDocument({ type: 'template/applied', clips: nextClips, meta }, 'prepare-top');
   }, [meta, clips, prepareCollaborativeClip, dispatchDocument]);
+
+  const handleMotion = useCallback((motion: MotionPoint[]) => {
+    if (!activeClipId) return;
+    dispatchDocument({ type: 'clip/updated', clipId: activeClipId, patch: { motion: normalizeMotion(motion) } }, 'motion');
+  }, [activeClipId, dispatchDocument]);
+
+  const replaceActiveParts = useCallback((parts: ProjectClip[], tag: 'silence' | 'freeze') => {
+    if (!activeClip || !parts.length) return;
+    if (clips.length + parts.length - 1 > MAX_VIDEO_CLIPS) {
+      throw new Error(`El proyecto admite hasta ${MAX_VIDEO_CLIPS} clips.`);
+    }
+    const inserted = parts.map((part, i) => i === 0 ? part : duplicateClip(part));
+    dispatchDocument({ type: 'clip/parts-replaced', clipId: activeClip.id, parts: inserted }, tag);
+    setActiveClip(inserted[0].id, 0);
+    setSelectedTextId(null);
+    setSelectedImageId(null);
+    setSelectedAudioClipId(null);
+  }, [activeClip, clips.length, dispatchDocument, setActiveClip, setSelectedTextId, setSelectedImageId, setSelectedAudioClipId]);
+
+  const removeSilences = useCallback((parts: Interval[]) => {
+    if (activeClip) replaceActiveParts(parts.map(({ start, end }) => slicePart(activeClip, start, end)), 'silence');
+  }, [activeClip, replaceActiveParts]);
+
+  const applyGenerated = useCallback((media: MediaFileMeta, kind: 'freeze' | 'reverse' | 'extract' | 'effect' | 'voice', position: number, replaceId?: string) => {
+    if (!activeClip || projectInfoRef.current.projectId !== projectInfo.projectId) {
+      releaseNative(media);
+      throw new Error('El proyecto activo cambió.');
+    }
+    const added = handleFilesAdded([media]);
+    const file = filesRef.current.find((f) => f.mediaId === media.mediaId);
+    if (!added.added || !file) throw new Error('No hay espacio para añadir otro medio al proyecto.');
+    if (kind === 'reverse') {
+      dispatchDocument({ type: 'clip/updated', clipId: activeClip.id,
+        patch: { fileId: file.id, sourceStart: 0, sourceEnd: file.duration,
+          introEnd: Math.max(0, (activeClip.introEnd ?? 0) - (activeClip.sourceStart ?? 0)) } }, kind);
+      setActiveClip(activeClip.id, 0);
+    } else if (kind === 'freeze') {
+      const length = (activeClip.sourceEnd ?? 0) - (activeClip.sourceStart ?? 0);
+      const still = frozenClip(activeClip, position, file.id, file.duration);
+      const parts = [still];
+      if (position >= 0.05) parts.unshift(slicePart(activeClip, 0, position));
+      if (length - position >= 0.05) parts.push(slicePart(activeClip, position, length));
+      replaceActiveParts(parts, kind);
+    } else {
+      const source = audioTrack.find((item) => item.id === replaceId);
+      const settings = source ?? (kind === 'extract' ? activeClip.audio : undefined);
+      const audio: AudioTrackClip = {
+        volume: settings?.volume ?? 1, mute: false, fadeIn: settings?.fadeIn ?? 0, fadeOut: settings?.fadeOut ?? 0,
+        loopEnabled: false, duckingEnabled: false, duckingAmount: DEFAULT_DUCKING_AMOUNT, ...source,
+        id: source?.id ?? nextId('aud'), fileId: file.id, timelineStart: position, sourceStart: 0, sourceEnd: file.duration,
+      };
+      dispatchDocument({ type: 'audio/rendered', audio, replaceId, muteId: kind === 'extract' ? activeClip.id : undefined }, kind);
+      setSelectedAudioClipId(audio.id);
+    }
+  }, [activeClip, projectInfo.projectId, handleFilesAdded, audioTrack, dispatchDocument, replaceActiveParts, setActiveClip, setSelectedAudioClipId]);
 
   const handleDeleteClip = useCallback((clipId: string) => {
     const index = clips.findIndex((clip) => clip.id === clipId);
@@ -826,26 +912,49 @@ export default function useProjectState() {
 
   const handleDuplicateClip = useCallback((clipId: string) => {
     const source = clips.find((clip) => clip.id === clipId);
-    if (!source) return;
-    const duplicate: ProjectClip = {
-      ...source,
-      id: nextId('clip'),
-      imageLayers: (source.imageLayers || []).map((layer) => ({ ...layer, id: nextId('img') })),
-      texts: (source.texts || []).map((text) => ({ ...text, id: nextId('text') })),
-      transform: { ...(source.transform || DEFAULT_TRANSFORM) },
-      crop: normalizeCrop(source.crop),
-      audio: { ...(source.audio || DEFAULT_AUDIO) },
-      pip: { ...(source.pip || DEFAULT_PIP) },
-      collaborativeRating: source.collaborativeRating
-        ? { ...source.collaborativeRating, scores: { ...(source.collaborativeRating.scores || {}) } }
-        : null,
-    };
+    if (!source || !canInsertClip()) return;
+    const duplicate = duplicateClip(source);
     dispatchDocument({ type: 'clip/duplicated', sourceClipId: clipId, clip: duplicate }, 'duplicate-clip');
     setActiveClip(duplicate.id, getPlaybackClock().offset);
-  }, [clips, dispatchDocument, setActiveClip]);
+  }, [clips, dispatchDocument, setActiveClip, canInsertClip]);
 
   const handleReorder = useCallback((newClips: ProjectClip[]) => {
     dispatchDocument({ type: 'clips/reordered', clips: newClips }, 'reorder');
+  }, [dispatchDocument]);
+
+  const handleDeleteSelection = useCallback((ids: ReadonlySet<string>) => {
+    const remaining = clips.filter((clip) => !ids.has(clip.id));
+    if (!remaining.length || remaining.length === clips.length) return;
+    if (activeClipId && ids.has(activeClipId)) {
+      const index = clips.findIndex((clip) => clip.id === activeClipId);
+      const next = clips.slice(index + 1).find((clip) => !ids.has(clip.id)) ?? remaining[remaining.length - 1];
+      setActiveClip(next.id, 0);
+    }
+    dispatchDocument({ type: 'clips/deleted', clipIds: [...ids] }, 'delete-selection');
+  }, [clips, activeClipId, setActiveClip, dispatchDocument]);
+
+  const handleDuplicateSelection = useCallback((ids: ReadonlySet<string>) => {
+    const selected = clips.filter((clip) => ids.has(clip.id));
+    if (!selected.length || clips.length + selected.length > MAX_VIDEO_CLIPS) return [];
+    const copies = new Map(selected.map((source) => [source.id, duplicateClip(source)]));
+    dispatchDocument({ type: 'clips/duplicated', copies }, 'duplicate-selection');
+    const newIds = Array.from(copies.values(), (clip) => clip.id);
+    setActiveClip(newIds[0], 0);
+    return newIds;
+  }, [clips, dispatchDocument, setActiveClip]);
+
+  const handleMoveSelection = useCallback((ids: ReadonlySet<string>, step: -1 | 1) => {
+    const moved = moveSelection(clips, ids, step);
+    if (moved !== clips) dispatchDocument({ type: 'clips/reordered', clips: moved }, 'move-selection');
+  }, [clips, dispatchDocument]);
+
+  const handleSelectionSettings = useCallback((ids: ReadonlySet<string>, settings: SelectionSettings) => {
+    const tag = settings.mute === undefined ? 'settings-selection' : settings.mute ? 'mute-selection' : 'unmute-selection';
+    dispatchDocument({ type: 'clips/settings-updated', clipIds: [...ids], settings }, tag);
+  }, [dispatchDocument]);
+
+  const handlePasteAttributes = useCallback((ids: ReadonlySet<string>, source: CopiedAttributes, keys: ClipAttribute[]) => {
+    dispatchDocument({ type: 'clips/attributes-pasted', clipIds: [...ids], source, keys }, 'paste-attributes');
   }, [dispatchDocument]);
 
   const handleTrimClipById = useCallback((
@@ -1190,12 +1299,7 @@ export default function useProjectState() {
     if (!activeClip) return;
     const source = (activeClip.texts || []).find((text) => text.id === textId);
     if (!source || (!source.dataKey && !source.copyGroupId && !source.themeRole)) return;
-    const style = Object.fromEntries(TEXT_STYLE_KEYS
-      .filter((key) => source[key] !== undefined)
-      .map((key) => {
-        const value = source[key];
-        return [key, value && typeof value === 'object' ? { ...(value as Record<string, unknown>) } : value];
-      }));
+    const style = textStyle(source);
     dispatchDocument({
       type: 'texts/style-applied',
       dataKey: source.dataKey || null,
@@ -1440,7 +1544,7 @@ export default function useProjectState() {
   }, [activeClipId, dispatchDocument]);
 
   const handleSplit = useCallback(() => {
-    if (!activeClip) return;
+    if (!activeClip || !canInsertClip()) return;
     const clock = getPlaybackClock();
     const currentOffset = clock.clipId === activeClip.id ? clock.offset : 0;
     const sourceStart = activeClip.sourceStart ?? 0;
@@ -1452,6 +1556,7 @@ export default function useProjectState() {
     const slicedImages = sliceClipImageLayers(activeClip.imageLayers, splitOffset, clipDur, () => nextId('img'));
     const leftClip: ProjectClip = {
       ...activeClip,
+      motion: sliceMotion(activeClip.motion, 0, splitOffset / clipDur),
       sourceEnd: cut,
       imageLayers: slicedImages.left,
       texts: sliceClipTexts(activeClip.texts, 0, splitOffset),
@@ -1460,6 +1565,7 @@ export default function useProjectState() {
       id: nextId('clip'),
       fileId: activeClip.fileId,
       sourceStart: cut,
+      motion: sliceMotion(activeClip.motion, splitOffset / clipDur, 1),
       sourceEnd,
       introEnd: activeClip.introEnd,
       templatePhase: activeClip.templatePhase,
@@ -1482,7 +1588,7 @@ export default function useProjectState() {
       rightClip,
     }, 'split');
     setActiveClip(rightClip.id, 0);
-  }, [activeClip, dispatchDocument, setActiveClip]);
+  }, [activeClip, canInsertClip, dispatchDocument, setActiveClip]);
 
   const handleTransitionChange = useCallback((index: number, value: TransitionSpec) => {
     dispatchDocument({ type: 'transition/updated', index, transition: value }, 'transition');
@@ -1601,12 +1707,14 @@ export default function useProjectState() {
     }
     releaseNative(file);
     revokeMediaUrls(file);
+    excludeHistory((state) => state.clips.some((clip) => clip.fileId === fileId || clip.pip?.fileId === fileId)
+      || Boolean(state.audioTrack?.some((item) => item.fileId === fileId)));
     const next = filesRef.current.filter((candidate) => candidate.id !== fileId);
     filesRef.current = next;
     setFiles(next);
     setIsDirty(true);
     return true;
-  }, [clips, audioTrack]);
+  }, [clips, audioTrack, excludeHistory]);
 
   const handleReset = useCallback(() => {
     files.forEach((file) => { releaseNative(file); revokeMediaUrls(file); });
@@ -1620,21 +1728,23 @@ export default function useProjectState() {
     setStorageKind('library');
     setIsDirty(false);
     setLastSavedAt(null);
-    undo.reset(createEmptyDocument());
+    resetHistory(createEmptyDocument());
     setActiveClip(null, 0);
     setSelectedTextId(null);
     setSelectedAudioClipId(null);
     setSelectedImageId(null);
-  }, [files, undo, setActiveClip, setSelectedTextId, setSelectedAudioClipId, setSelectedImageId]);
+  }, [files, resetHistory, setActiveClip, setSelectedTextId, setSelectedAudioClipId, setSelectedImageId]);
 
-  const handleSaveProject = useCallback((exportConfig?: ExportConfig, saveName?: string): SavedProjectData => {
+  const handleSaveProject = useCallback((exportConfig?: ExportConfig, saveName?: string, asCopy = false): SavedProjectData => {
     const fileNames: Record<string, string> = {};
     files.forEach((f) => { fileNames[f.id] = f.name; });
     const now = Date.now();
     const info = projectInfoRef.current;
-    const nextInfo: ProjectDocumentInfo = { ...info, updatedAt: now };
-    projectInfoRef.current = nextInfo;
-    setProjectInfo(nextInfo);
+    const nextInfo = asCopy ? createDefaultProjectInfo(saveName) : { ...info, updatedAt: now };
+    if (!asCopy) {
+      projectInfoRef.current = nextInfo;
+      setProjectInfo(nextInfo);
+    }
     return {
       version: PROJECT_VERSION,
       projectId: nextInfo.projectId,
@@ -1662,6 +1772,7 @@ export default function useProjectState() {
         introEnd: c.introEnd,
         templatePhase: c.templatePhase,
         videoLayout: c.videoLayout,
+        ...(c.motion?.length ? { motion: c.motion } : {}),
         speed: c.speed || 1,
         transform: c.transform || { ...DEFAULT_TRANSFORM },
         crop: normalizeCrop(c.crop),
@@ -1698,7 +1809,7 @@ export default function useProjectState() {
     };
   }, [files, clips, audioTrack, transitions, meta]);
 
-  const applyLoadedProject = useCallback((data: SavedProjectData, loadedFiles: ProjectMediaFile[]) => {
+  const readDocument = useCallback((data: SavedProjectData, loadedFiles: ProjectMediaFile[]) => {
     const fileIdSet = new Set(loadedFiles.map((f) => f.id));
     const newClips: ProjectClip[] = (data.clips || []).map((c) => {
       const resolvedFileId = c.fileId && fileIdSet.has(c.fileId)
@@ -1715,6 +1826,7 @@ export default function useProjectState() {
         introEnd: c.introEnd,
         templatePhase: c.templatePhase,
         videoLayout: c.videoLayout,
+        motion: normalizeMotion(c.motion),
         speed: c.speed || 1,
         transform: c.transform || { ...DEFAULT_TRANSFORM },
         crop: normalizeCrop(c.crop),
@@ -1755,19 +1867,24 @@ export default function useProjectState() {
     });
     const newTransitions = normalizeTransitions(data.transitions, newClips.length);
     const newAudioTrack = normalizeAudioTrack(data.audioTrack);
-    undo.reset(reduceProjectDocument(createEmptyDocument(), { type: 'document/replaced', document: {
+    return reduceProjectDocument(createEmptyDocument(), { type: 'document/replaced', document: {
       clips: newClips,
       audioTrack: newAudioTrack,
       transitions: newTransitions,
       meta: data.meta
         ? { ...data.meta, background: resolveProjectBackground(data.meta) }
         : { ...DEFAULT_META },
-    } }));
-    setActiveClip(newClips.length > 0 ? newClips[0].id : null, 0);
+    } });
+  }, []);
+
+  const applyLoadedProject = useCallback((data: SavedProjectData, loadedFiles: ProjectMediaFile[]) => {
+    const document = readDocument(data, loadedFiles);
+    resetHistory(document);
+    setActiveClip(document.clips[0]?.id ?? null, 0);
     setSelectedTextId(null);
     setSelectedAudioClipId(null);
     setSelectedImageId(null);
-  }, [undo, setActiveClip, setSelectedTextId, setSelectedAudioClipId, setSelectedImageId]);
+  }, [readDocument, resetHistory, setActiveClip, setSelectedTextId, setSelectedAudioClipId, setSelectedImageId]);
 
   const resolveNativeFiles = useCallback(async (
     entries: NativeResolveEntry[] | null | undefined,
@@ -2112,12 +2229,12 @@ export default function useProjectState() {
     });
     filesRef.current = newFiles;
     setFiles(newFiles);
-    const restoredClips = (data.clips || []).map((c) => (
-      c.color ? { ...c, color: normalizeClipColor(c.color) } : c
-    ));
+    const restoredClips = (data.clips || []).map((c) => ({
+      ...c, motion: normalizeMotion(c.motion), ...(c.color ? { color: normalizeClipColor(c.color) } : {}),
+    }));
     const restoredTransitions = normalizeTransitions(data.transitions, restoredClips.length);
     const restoredAudioTrack = normalizeAudioTrack(data.audioTrack);
-    undo.reset(reduceProjectDocument(createEmptyDocument(), { type: 'document/replaced', document: {
+    resetHistory(reduceProjectDocument(createEmptyDocument(), { type: 'document/replaced', document: {
       clips: restoredClips,
       audioTrack: restoredAudioTrack,
       transitions: restoredTransitions,
@@ -2132,15 +2249,16 @@ export default function useProjectState() {
     if (data.exportConfig && typeof data.exportConfig === 'object') {
       options?.onExportConfigLoaded?.(data.exportConfig);
     }
-  }, [undo, setActiveClip, setSelectedTextId, setSelectedAudioClipId, setSelectedImageId, resolveNativeFiles]);
+  }, [resetHistory, setActiveClip, setSelectedTextId, setSelectedAudioClipId, setSelectedImageId, resolveNativeFiles]);
 
   const saveToLibrary = useCallback(async (
     exportConfig: ExportConfig | undefined,
     totalDuration: number,
     coverDataUrl?: string | null,
     saveName?: string,
+    asCopy = false,
   ) => {
-    const raw = handleSaveProject(exportConfig, saveName);
+    const raw = handleSaveProject(exportConfig, saveName, asCopy);
     const projectId = raw.projectId || projectInfoRef.current.projectId;
     const withOffloadedAvatars = await offloadCollaborativeAssets(projectId, raw);
     const libraryDoc = await offloadImageLayerAssets(projectId, withOffloadedAvatars);
@@ -2156,6 +2274,7 @@ export default function useProjectState() {
     if (coverDataUrl) {
       await backend.project.saveProjectCover(projectId, coverDataUrl).catch(() => {});
     }
+    if (asCopy) return summary;
     storageKindRef.current = 'library';
     setStorageKind('library');
     currentProjectPathRef.current = null;
@@ -2254,6 +2373,29 @@ export default function useProjectState() {
     }
   }, [handleLoadProject]);
 
+  const loadBatchProject = useCallback(async (id: string) => {
+    const parsed: unknown = JSON.parse(await backend.project.loadLibraryProject(id));
+    if (!isValidProjectData(parsed) || !parsed.clips?.length) throw new Error('El proyecto de la biblioteca no contiene clips.');
+    const data = await hydrateCollaborativeAssets(id, unpackProjectImages(parsed));
+    const entries = (data.files ?? []).map((file) => ({ ...file, id: file.id || nextId('file'), name: file.name || 'video' }));
+    const registered = await resolveNativeFiles(entries);
+    const release = () => registered.forEach((file) => {
+      releaseNative(file);
+      revokeMediaUrls(file);
+    });
+    try {
+      const resolved = entries.map((entry): ProjectMediaFile => {
+        const f = registered.get(entry.id);
+        return { ...f, id: entry.id, name: entry.name, duration: f?.duration ?? 0, url: f?.url ?? null,
+          thumbnail: f?.thumbnail ?? null, waveform: f?.waveform ?? null };
+      });
+      return { ...readDocument(data, resolved), files: resolved, release };
+    } catch (error) {
+      release();
+      throw error;
+    }
+  }, [readDocument, resolveNativeFiles]);
+
   const openFromLibrary = useCallback(async (
     projectId: string,
     options?: LoadProjectOptions,
@@ -2281,11 +2423,18 @@ export default function useProjectState() {
 
   const undoWithDirty = useMemo(() => ({
     ...undo,
+    goTo: (index: number) => {
+      if (undo.index === index || !undo.history[index]) return;
+      undo.goTo(index);
+      setIsDirty(true);
+    },
     undo: () => {
+      if (!undo.canUndo) return;
       undo.undo();
       setIsDirty(true);
     },
     redo: () => {
+      if (!undo.canRedo) return;
       undo.redo();
       setIsDirty(true);
     },
@@ -2320,9 +2469,16 @@ export default function useProjectState() {
     pendingFiles,
     undo: undoWithDirty,
     handleFilesAdded,
+    handleMotion, applyGenerated, removeSilences,
+    loadBatchProject,
     handleAddClip,
     handleDeleteClip,
     handleDuplicateClip,
+    handleDeleteSelection,
+    handleDuplicateSelection,
+    handleMoveSelection,
+    handleSelectionSettings,
+    handlePasteAttributes,
     handleReorder,
     handleTrimChange,
     handleTrimClipById,

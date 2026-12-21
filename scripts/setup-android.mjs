@@ -61,6 +61,7 @@ async function patchManifest(manifestPath) {
   }
 
   const permissions = [
+    'RECORD_AUDIO',
     'FOREGROUND_SERVICE',
     'FOREGROUND_SERVICE_DATA_SYNC',
     'FOREGROUND_SERVICE_MEDIA_PROCESSING',

@@ -7,12 +7,13 @@ use codecut_core::constants::{
     MAX_EXPORT_MEDIA_FILES, MAX_IMAGE_OVERLAY_FILES, MAX_OVERLAY_FILE_MB, MAX_RATING_OVERLAY_FILES,
     MAX_TEXT_OVERLAY_FILES, PNG_SIGNATURE,
 };
-use codecut_core::export_service::{start_export, ExportInputs};
+use codecut_core::export_service::{start_export_with_delivery, ExportInputs};
 use codecut_core::jobs::{now_ms, JobId, JobRecord, PublicJobRecord};
 use codecut_core::model::audio::AudioTrackClipExport;
 use codecut_core::model::clip::ClipExport;
 use codecut_core::model::export::{ExportConfigRaw, MetaExport};
 use codecut_core::model::transition::TransitionSpec;
+use codecut_core::pipeline::delivery::Delivery;
 use codecut_core::temp::{ManagedTempDir, UserMediaPath};
 use codecut_core::validation::{validate_export_request, ExportRequestRaw};
 use serde::{Deserialize, Serialize};
@@ -41,6 +42,8 @@ pub struct StartExportRequest {
     pub export_config: ExportConfigRaw,
     #[serde(default)]
     pub staging_id: Option<String>,
+    #[serde(default)]
+    pub delivery: Option<Delivery>,
 }
 
 #[derive(Debug, Clone, Serialize, specta::Type)]
@@ -86,6 +89,7 @@ fn collect_contiguous_overlays(
 #[tauri::command]
 #[specta::specta]
 pub async fn begin_export_staging(state: State<'_, AppState>) -> Result<ExportStagingDto, String> {
+    state.preview.cancel(None);
     let staging_id = uuid::Uuid::new_v4().to_string();
     let temp_root = state.temp_root.clone();
     let dir_id = staging_id.clone();
@@ -417,6 +421,7 @@ pub async fn start_export_command(
     let session = crate::android_export::AndroidExport::begin(
         state.require_android_bridge()?,
         &validated.export_config,
+        request.delivery.map(Delivery::extension).unwrap_or("mp4"),
     )
     .await;
     #[cfg(not(target_os = "android"))]
@@ -432,7 +437,9 @@ pub async fn start_export_command(
     };
 
     let fonts_dir = state.resolved_fonts_dir();
-    let started = start_export(
+    state.preview.cancel(None);
+    let gate = state.preview.gate.lock().await;
+    let started = start_export_with_delivery(
         state.engine.clone(),
         state.export_queue.clone(),
         state.jobs.clone(),
@@ -441,8 +448,10 @@ pub async fn start_export_command(
         detected_gpu,
         validated,
         inputs,
+        request.delivery,
     )
     .await;
+    drop(gate);
     let started = match started {
         Ok(started) => started,
         Err(error) => {
@@ -505,29 +514,40 @@ pub async fn save_export(
         let Some(source) = record.output_path else {
             return Err("La exportación todavía no ha terminado.".to_string());
         };
+        let (title, extension) = match source.extension().and_then(|ext| ext.to_str()) {
+            Some("png") => ("Portada PNG", "png"),
+            Some("gif") => ("Animación GIF", "gif"),
+            _ => ("Video MP4", "mp4"),
+        };
         let picked = tauri::async_runtime::spawn_blocking(move || {
             app.dialog()
                 .file()
                 .set_file_name(&suggested_name)
-                .add_filter("Video MP4", &["mp4"])
+                .add_filter(title, &[extension])
                 .blocking_save_file()
         })
         .await
         .map_err(crate::errors::public_error)?;
 
-        let Some(file_path) = picked else {
-            return Ok(None);
-        };
-        let destination: PathBuf = file_path.into_path().map_err(crate::errors::public_error)?;
-        let destination_for_copy = destination.clone();
-        let source_for_copy = source.clone();
-        let protected = state.protected_media_paths()?;
-        tauri::async_runtime::spawn_blocking(move || {
-            crate::paths::copy_export_atomic(&source_for_copy, &destination_for_copy, &protected)
-        })
-        .await
-        .map_err(crate::errors::public_error)??;
-        destination.to_string_lossy().into_owned()
+        if let Some(file_path) = picked {
+            let destination: PathBuf =
+                file_path.into_path().map_err(crate::errors::public_error)?;
+            let destination_for_copy = destination.clone();
+            let source_for_copy = source.clone();
+            let protected = state.protected_media_paths()?;
+            tauri::async_runtime::spawn_blocking(move || {
+                crate::paths::copy_export_atomic(
+                    &source_for_copy,
+                    &destination_for_copy,
+                    &protected,
+                )
+            })
+            .await
+            .map_err(crate::errors::public_error)??;
+            Some(destination.to_string_lossy().into_owned())
+        } else {
+            None
+        }
     };
 
     #[cfg(target_os = "android")]
@@ -540,9 +560,11 @@ pub async fn save_export(
             .get_mut(&job_id)
             .and_then(|entry| entry.receipt.take())
             .ok_or_else(|| "La exportación ya no está disponible.".to_string())?;
-        receipt
-            .await
-            .map_err(|_| "Se interrumpió el guardado en la galería.".to_string())??
+        Some(
+            receipt
+                .await
+                .map_err(|_| "Se interrumpió el guardado en la galería.".to_string())??,
+        )
     };
 
     let staging = state.release_export_staging(&job_id);
@@ -554,5 +576,5 @@ pub async fn save_export(
         drop(job_temp);
     })
     .await;
-    Ok(Some(saved_location))
+    Ok(saved_location)
 }

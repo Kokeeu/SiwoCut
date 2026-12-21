@@ -1297,7 +1297,7 @@ export default memo(function PropertiesPanel({
   const animationTypes = useMemo(() => getAnimationTypes(), []);
   const rankingEnabled = meta?.collaborativeRanking?.enabled === true;
   const updateBlur = <K extends keyof ProjectMeta>(key: K, value: ProjectMeta[K]) => (
-    onMetaChange((prev) => ({ ...prev, [key]: value }))
+    onMetaChange((prev) => ({ ...prev, [key]: value }), `canvas-${key}`)
   );
 
   const audioControls = activeClip && (
@@ -1556,7 +1556,7 @@ export default memo(function PropertiesPanel({
                       ...prev,
                       background,
                       ...(extra?.blurEnabled !== undefined ? { blurEnabled: extra.blurEnabled } : {}),
-                    }));
+                    }), 'canvas-background');
                   }}
                   onChangeBlur={(blur) => updateBlur('blur', blur)}
                 />

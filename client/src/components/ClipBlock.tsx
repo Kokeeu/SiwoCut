@@ -31,6 +31,8 @@ export interface ClipBlockProps {
   selectedImageId?: string | null;
   canDelete: boolean;
   onSelect: (clipId: string) => void;
+  batchSelected?: boolean;
+  onToggleSelection?: (clipId: string, range: boolean) => void;
   onSelectText?: (clipId: string, textId: string) => void;
   onUpdateTextRange?: (clipId: string, textId: string, partial: { startOffset?: number; endOffset?: number }) => void;
   onSelectImage?: (clipId: string, imageId: string) => void;
@@ -112,6 +114,8 @@ const ClipBlock = memo(function ClipBlock({
   selectedImageId,
   canDelete,
   onSelect,
+  batchSelected,
+  onToggleSelection,
   onSelectText,
   onUpdateTextRange,
   onSelectImage,
@@ -126,7 +130,8 @@ const ClipBlock = memo(function ClipBlock({
   mobileSelected = false,
   locked, prefs, startTime, magneticPoints,
 }: ClipBlockProps) {
-  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: clip.id, disabled: mobile || locked });
+  const selecting = batchSelected !== undefined;
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: clip.id, disabled: mobile || locked || selecting });
   const [trimHud, setTrimHud] = useState<TrimHudState | null>(null);
   const justTrimmedRef = useRef(false);
 
@@ -412,9 +417,13 @@ const ClipBlock = memo(function ClipBlock({
     window.addEventListener('pointercancel', onUp);
   };
 
-  const handleClick = () => {
+  const handleClick = (event: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean }) => {
     if (justTrimmedRef.current || locked) return;
-    onSelect(clip.id);
+    if (onToggleSelection && (selecting || event.ctrlKey || event.metaKey || event.shiftKey)) {
+      onToggleSelection(clip.id, event.shiftKey);
+    } else {
+      onSelect(clip.id);
+    }
   };
 
   const thumbs = thumbStore.url === fileUrl ? thumbStore.map : {};
@@ -428,15 +437,15 @@ const ClipBlock = memo(function ClipBlock({
     <div
       ref={setNodeRef}
       style={style}
-      {...(mobile ? { role: 'button', tabIndex: 0 } : { ...attributes, ...listeners })}
-      data-timeline-clip={mobile && !locked ? clip.id : undefined}
+      {...(mobile || selecting ? { role: 'button', tabIndex: 0 } : { ...attributes, ...listeners })}
+      data-timeline-clip={mobile && !locked && !selecting ? clip.id : undefined}
       aria-disabled={locked}
-      aria-label={mobile ? `Clip ${index + 1}, ${file?.name ?? ''}` : undefined}
-      aria-pressed={mobile ? mobileSelected : undefined}
-      onKeyDown={mobile ? (e) => {
+      aria-label={mobile || selecting ? `Clip ${index + 1}, ${file?.name ?? ''}` : undefined}
+      aria-pressed={selecting ? batchSelected : mobile ? mobileSelected : undefined}
+      onKeyDown={mobile || selecting ? (e) => {
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
-          handleClick();
+          handleClick(e);
         }
       } : undefined}
       onClick={handleClick}
@@ -450,6 +459,13 @@ const ClipBlock = memo(function ClipBlock({
       ].join(' ')}
       title={file ? `${file.name} (${formatTime(outputDuration)})` : ''}
     >
+      {selecting && (
+        <div aria-hidden="true" className={`pointer-events-none absolute inset-0 z-20 grid place-items-center ${batchSelected ? 'bg-signal/15' : 'bg-black/25'}`}>
+          <span className={`grid size-6 max-w-full place-items-center rounded-md border-2 text-base font-bold ${batchSelected ? 'border-signal bg-signal text-editor-bg' : 'border-white/80 bg-black/60'}`}>
+            {batchSelected && '✓'}
+          </span>
+        </div>
+      )}
       {/* Tira real de fotogramas nítidos del tramo del clip */}
       <div className="absolute inset-0 flex pointer-events-none bg-editor-surface/80">
         {tileSlots.map((slot) => {
@@ -589,7 +605,7 @@ const ClipBlock = memo(function ClipBlock({
       </div>
 
       {/* Subcarril escalonado interactivo de rangos de textos e imágenes */}
-      {!mobile && (texts.length > 0 || imageLayers.length > 0) && width >= 40 && (() => {
+      {!mobile && !selecting && (texts.length > 0 || imageLayers.length > 0) && width >= 40 && (() => {
         type LaneItem = {
           kind: 'text' | 'image';
           id: string;
@@ -641,6 +657,7 @@ const ClipBlock = memo(function ClipBlock({
                   tabIndex={0}
                   onPointerDown={(e) => e.stopPropagation()}
                   onClick={(e) => {
+                    if (onToggleSelection && (e.ctrlKey || e.metaKey || e.shiftKey)) return;
                     e.stopPropagation();
                     selectFn?.(clip.id, item.id);
                   }}

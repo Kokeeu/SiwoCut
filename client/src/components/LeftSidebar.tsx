@@ -286,7 +286,7 @@ export default memo(function LeftSidebar({
   };
   const updateCanvasMeta = <K extends keyof ProjectMeta>(key: K, value: ProjectMeta[K]) => {
     if (!onMetaChange) return;
-    onMetaChange((prev) => ({ ...(prev || DEFAULT_META), [key]: value }));
+    onMetaChange((prev) => ({ ...(prev || DEFAULT_META), [key]: value }), `canvas-${key}`);
   };
   const resetCanvasMeta = () => {
     if (!onMetaChange) return;
@@ -389,7 +389,7 @@ export default memo(function LeftSidebar({
                 </button>
               )}
               {backend.capabilities.youtubeEnabled && (
-                <YouTubeImporter onFilesAdded={onFilesAdded} currentFileCount={files.length} compact />
+                <YouTubeImporter onFilesAdded={onFilesAdded} currentFileCount={files.filter((f) => f.mediaType !== 'audio').length} compact />
               )}
             </div>
             <FilePool
@@ -913,7 +913,7 @@ export default memo(function LeftSidebar({
                       ...(prev || DEFAULT_META),
                       background,
                       ...(extra?.blurEnabled !== undefined ? { blurEnabled: extra.blurEnabled } : {}),
-                    }));
+                    }), 'canvas-background');
                   }}
                   onChangeBlur={(blur) => updateCanvasMeta('blur', blur)}
                 />

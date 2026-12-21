@@ -116,7 +116,12 @@ fn spawn_purge_loop(app: tauri::AppHandle, jobs: Arc<JobManager>) {
 
 fn build_raw_invoke_handler(
 ) -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 'static {
-    tauri::generate_handler![commands::export::upload_export_overlay]
+    tauri::generate_handler![
+        commands::export::upload_export_overlay,
+        commands::preview::prepare_preview_proxy,
+        commands::edits::create_media_edit,
+        commands::edits::voice_recording
+    ]
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -147,6 +152,9 @@ pub fn run() {
             commands::media::media_fingerprint,
             commands::media::get_media_cache,
             commands::media::put_media_cache,
+            commands::preview::cancel_preview_proxy,
+            commands::edits::cancel_media_edit,
+            commands::preview::manage_preview_cache,
             commands::export::begin_export_staging,
             commands::export::cancel_export_staging,
             commands::export::start_export_command,
@@ -207,6 +215,9 @@ pub fn run() {
             commands::media::media_fingerprint,
             commands::media::get_media_cache,
             commands::media::put_media_cache,
+            commands::preview::cancel_preview_proxy,
+            commands::edits::cancel_media_edit,
+            commands::preview::manage_preview_cache,
             commands::export::begin_export_staging,
             commands::export::cancel_export_staging,
             commands::export::start_export_command,
@@ -273,7 +284,13 @@ pub fn run() {
     #[cfg(target_os = "android")]
     let builder = builder.plugin(android_bridge::init());
     let builder = builder.invoke_handler(move |invoke: tauri::ipc::Invoke<tauri::Wry>| {
-        if invoke.message.command() == "upload_export_overlay" {
+        if matches!(
+            invoke.message.command(),
+            "upload_export_overlay"
+                | "prepare_preview_proxy"
+                | "create_media_edit"
+                | "voice_recording"
+        ) {
             raw_handler(invoke)
         } else {
             specta_handler(invoke)
@@ -352,6 +369,10 @@ pub fn run() {
                 fonts_dir,
                 data_dir,
                 media_cache,
+                preview: Default::default(),
+                edits: Default::default(),
+                #[cfg(target_os = "android")]
+                recording: Default::default(),
                 project_library,
                 authorized_project_paths: Mutex::new(HashSet::new()),
                 pending_open_project: Mutex::new(None),
@@ -426,6 +447,8 @@ pub fn run() {
                     if state.shutting_down.swap(true, Ordering::SeqCst) {
                         return;
                     }
+                    state.preview.cancel(None);
+                    state.edits.cancel(None);
                     let jobs = state.jobs.clone();
                     let server = match state.media_server.lock() {
                         Ok(mut guard) => guard.take(),
@@ -437,6 +460,11 @@ pub fn run() {
                         jobs.cancel_all_active().await;
                         jobs.wait_for_no_active_tasks(SHUTDOWN_WAIT_TIMEOUT).await;
                         if let Some(state) = app_handle.try_state::<AppState>() {
+                            let _ = tokio::time::timeout(
+                                SHUTDOWN_WAIT_TIMEOUT,
+                                state.preview.gate.lock(),
+                            )
+                            .await;
                             let stagings = state.take_all_export_staging();
                             if !stagings.is_empty() {
                                 let _ = tauri::async_runtime::spawn_blocking(move || {

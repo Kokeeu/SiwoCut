@@ -6,7 +6,7 @@ use crate::model::animation::{get_karaoke_segments, get_typewriter_segments, Ani
 use crate::model::clip::{ClipExport, ClipText};
 use crate::model::{clamp_finite, js_round};
 
-use super::escape::{escape_drawtext_expr, escape_filter_path, escape_filter_path_quoted};
+use super::escape::{escape_drawtext_expr, escape_filter_path};
 use super::resolve_clip_text_window;
 
 pub fn color_to_hex(color: Option<&str>, fallback: &str) -> String {
@@ -386,7 +386,7 @@ pub fn append_clip_text_filters(
         };
         let fcolor = color_to_hex(text.color.as_deref(), "0xFFFFFF");
         let font_path = resolve_font_path(ctx.fonts_dir, text.font.as_deref());
-        let ffile = escape_filter_path_quoted(&font_path.to_string_lossy());
+        let ffile = escape_filter_path(&font_path.to_string_lossy());
 
         let mut x_expr = get_drawtext_x(align, tx);
         let mut y_expr = ty.to_string();

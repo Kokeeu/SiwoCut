@@ -441,17 +441,16 @@ jobs:
 
           ### Novedades
 
-          - **Vista previa.** Elige 75 %, 50 % o 25 % para editar con copias locales de menor resolución. Puedes consultar y vaciar la caché. La exportación usa los archivos originales.
-          - **Edición de varios clips.** Selecciona un grupo para moverlo, duplicarlo o cambiar el volumen y la velocidad. También puedes copiar atributos entre clips y volver a cualquiera de los últimos 80 pasos del historial.
-          - **Estudio.** Anima el encuadre y la opacidad con fotogramas clave, congela un fotograma o invierte un clip. Puedes grabar voz, extraer audio, añadir efectos y revisar los silencios antes de quitarlos.
-          - **Exportación.** Guarda un fragmento MP4, una portada PNG o un GIF de hasta 12 segundos. También puedes exportar varios proyectos guardados en la biblioteca, uno tras otro.
+          - **Top Colaborativo** muestra el nombre de cada participante sobre su foto circular y la nota debajo. El aro conserva el color de cada persona y el total queda centrado. La vista previa y la exportación comparten el mismo diseño.
+          - Al aplicar la plantilla, el artista aparece como texto bajo el título de la canción, sin fondo ni borde.
+          - En Windows se corrigió un fallo al exportar textos cuando FFmpeg interpretaba parte de la ruta de la fuente como otra opción.
 
-          Consulta la [guía de uso](https://github.com/Kokeeu/SiwoCut/blob/v0.21.0/docs/USO.md) para empezar a editar.
+          Consulta la [guía de Top Colaborativo](https://github.com/Kokeeu/SiwoCut/blob/v0.21.1/docs/USO.md#top-colaborativo).
 
           Verifica las descargas con `SHA256SUMS.txt`. SiwoCut se distribuye bajo licencia **GPL-3.0-only**. Los binarios incluidos conservan sus licencias originales.
           EOF
 
-          if [[ "$GITHUB_EVENT_NAME" == "push" && "$GITHUB_REF" == "refs/tags/v0.21.0" ]]; then
+          if [[ "$GITHUB_EVENT_NAME" == "push" && "$GITHUB_REF" == "refs/tags/v0.21.1" ]]; then
             test -s release-assets/siwocut-android-arm64-release-signed.apk
             (cd release-assets && sha256sum --check SHA256SUMS.txt)
             gh release create "$TAG_NAME" release-assets/* \

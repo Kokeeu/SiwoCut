@@ -99,6 +99,8 @@ La reversa y la congelación generan MP4 a 30 fps. Los efectos y la extracción 
 
 La plantilla abre **Datos del Top**. Puedes volver a entrar desde el inspector, incluso con un texto seleccionado.
 
+El artista aparece como texto bajo la canción. Cada participante tiene su nombre encima de la foto circular y su nota debajo. El color elegido para cada persona se usa en el aro de la foto. Si no añades una imagen, verás su inicial. El total se muestra debajo del grupo.
+
 1. Escribe el título y añade los nombres, fotos y colores de los participantes. El título se comparte entre canciones, incluso cuando lo editas en el lienzo.
 2. Elige el formato de los nombres de archivo, por ejemplo `Artista - Canción.mp4`, `Canción - Artista.mp4` o solo la canción. **Completar desde archivos** respeta lo que ya escribiste. Marca **Reemplazar** si quieres volver a interpretar los nombres. También puedes definir un artista predeterminado.
 3. Introduce notas de 0 a 10 en la tabla o pega filas desde una hoja de cálculo. El orden de las columnas es canción, artista y una nota por participante. Por ejemplo, con dos participantes puedes copiar estas filas separadas por tabuladores.

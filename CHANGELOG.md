@@ -2,6 +2,12 @@
 
 Consulta los [instaladores y las notas de cada versión](https://github.com/Kokeeu/SiwoCut/releases) o vuelve al [inicio](README.md).
 
+## [v0.21.1](https://github.com/Kokeeu/SiwoCut/releases/tag/v0.21.1) · Nuevo diseño de Top Colaborativo y corrección de exportación en Windows
+
+- **Top Colaborativo** muestra el nombre de cada participante sobre su foto circular y la nota debajo. El aro conserva el color de cada persona y el total queda centrado. La vista previa y la exportación comparten el mismo diseño.
+- Al aplicar la plantilla, el artista aparece como texto bajo el título de la canción, sin fondo ni borde.
+- En Windows se corrigió un fallo al exportar textos cuando FFmpeg interpretaba parte de la ruta de la fuente como otra opción.
+
 ## [v0.21.0](https://github.com/Kokeeu/SiwoCut/releases/tag/v0.21.0) · Vista previa ligera, edición de varios clips y Estudio
 
 - **Vista previa.** Elige 75 %, 50 % o 25 % para editar con copias locales de menor resolución. Puedes consultar y vaciar la caché. La exportación usa los archivos originales.

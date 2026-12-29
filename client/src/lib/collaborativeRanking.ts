@@ -5,6 +5,7 @@ const EXPORT_W = 1080;
 const EXPORT_H = 1920;
 
 export const MAX_COLLABORATIVE_PARTICIPANTS = 6;
+export const RANKING_PREVIEW_BOUNDS = { width: EXPORT_W, top: 1120, height: 640 } as const;
 
 export interface CollaborativeRankingColors {
   cardBg: string;
@@ -21,6 +22,7 @@ export interface CollaborativeParticipantLike {
 }
 
 export interface CollaborativeLayout {
+  count: number;
   columns: number;
   gap: number;
   left: number;
@@ -32,6 +34,7 @@ export interface CollaborativeLayout {
   totalHeight: number;
   totalY: number;
   avatarSize: number;
+  avatarOffsetY: number;
   nameSize: number;
   scoreSize: number;
 }
@@ -114,18 +117,20 @@ export function getCollaborativeLayout(count: number): CollaborativeLayout {
   const columns = compact ? 3 : safeCount;
   const rows = Math.ceil(safeCount / columns);
   const gap = compact ? 18 : 22;
-  const left = 54;
-  const width = 972;
+  const width = safeCount === 2 ? 780 : 972;
+  const left = (EXPORT_W - width) / 2;
   const cardWidth = (width - gap * (columns - 1)) / columns;
-  const cardHeight = compact ? 168 : safeCount === 4 ? 290 : 308;
-  const top = compact ? 1172 : 1180;
-  const rowGap = compact ? 14 : 0;
+  const avatarSize = compact ? 92 : safeCount === 4 ? 138 : safeCount === 3 ? 158 : 176;
+  const nameSize = compact ? 28 : safeCount === 4 ? 30 : 38;
+  const scoreSize = compact ? 46 : safeCount === 4 ? 64 : 78;
+  const avatarOffsetY = nameSize + (compact ? 14 : 22);
+  const cardHeight = avatarOffsetY + avatarSize + (compact ? 6 : 12) + scoreSize;
+  const top = 1180;
+  const rowGap = compact ? 24 : 0;
   const totalHeight = compact ? 92 : 98;
-  const totalY = top + rows * cardHeight + (rows - 1) * rowGap + 20;
-  const avatarSize = compact ? 76 : safeCount === 4 ? 104 : safeCount === 3 ? 122 : 138;
-  const nameSize = compact ? 25 : safeCount === 4 ? 28 : 32;
-  const scoreSize = compact ? 44 : safeCount === 4 ? 58 : 72;
+  const totalY = top + rows * cardHeight + (rows - 1) * rowGap + 24;
   return {
+    count: safeCount,
     columns,
     gap,
     left,
@@ -137,6 +142,7 @@ export function getCollaborativeLayout(count: number): CollaborativeLayout {
     totalHeight,
     totalY,
     avatarSize,
+    avatarOffsetY,
     nameSize,
     scoreSize,
   };
@@ -145,8 +151,10 @@ export function getCollaborativeLayout(count: number): CollaborativeLayout {
 export function getCollaborativeCardRect(index: number, layout: CollaborativeLayout): CollaborativeCardRect {
   const column = index % layout.columns;
   const row = Math.floor(index / layout.columns);
+  const rowCount = Math.min(layout.columns, layout.count - row * layout.columns);
+  const offset = (layout.columns - rowCount) / 2;
   return {
-    x: layout.left + column * (layout.cardWidth + layout.gap),
+    x: layout.left + (offset + column) * (layout.cardWidth + layout.gap),
     y: layout.top + row * (layout.cardHeight + layout.rowGap),
     width: layout.cardWidth,
     height: layout.cardHeight,
@@ -257,7 +265,26 @@ export async function renderCollaborativeOverlay(
 
   const summary = getExportEncodingSummary(exportConfig);
   const scale = Math.max(0.5, Math.min(4, (summary.width || EXPORT_W) / EXPORT_W));
-  const images = await Promise.all(participants.map(({ image }) => {
+  const images = await loadRankingAvatars(participants, avatars);
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(EXPORT_W * scale);
+  canvas.height = Math.round(EXPORT_H * scale);
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  ctx.scale(scale, scale);
+  drawCollaborativeRanking(ctx, participants, rating, images, meta?.themeId);
+
+  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
+  canvas.width = 0;
+  canvas.height = 0;
+  return blob;
+}
+
+export function loadRankingAvatars(
+  participants: CollaborativeParticipantLike[],
+  avatars: Map<string, Promise<HTMLImageElement | null>>,
+) {
+  return Promise.all(participants.map(({ image }) => {
     if (!image) return null;
     const cached = avatars.get(image);
     if (cached) return cached;
@@ -265,74 +292,78 @@ export async function renderCollaborativeOverlay(
     avatars.set(image, loading);
     return loading;
   }));
-  const canvas = document.createElement('canvas');
-  canvas.width = Math.round(EXPORT_W * scale);
-  canvas.height = Math.round(EXPORT_H * scale);
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return null;
-  ctx.scale(scale, scale);
+}
+
+export function drawCollaborativeRanking(
+  ctx: CanvasRenderingContext2D,
+  participants: CollaborativeParticipantLike[],
+  rating: NonNullable<CollaborativeOverlayClip['collaborativeRating']>,
+  images: Array<HTMLImageElement | null>,
+  themeId?: string | null,
+): void {
   const layout = getCollaborativeLayout(participants.length);
-  const themeColors = getCollaborativeThemeColors(meta?.themeId);
+  const themeColors = getCollaborativeThemeColors(themeId);
+  // Canvas mide las sombras en píxeles físicos, fuera de la transformación del lienzo.
+  const scale = ctx.getTransform().a;
+  const ring = participants.length > 4 ? 4 : 6;
 
   participants.forEach((participant, index) => {
     const rect = getCollaborativeCardRect(index, layout);
-    const accent = participant.accent || '#1688ff';
+    const centerX = rect.x + rect.width / 2;
+    const radius = layout.avatarSize / 2;
+    const centerY = rect.y + layout.avatarOffsetY + radius;
+    const name = participant.name?.trim().toUpperCase() || `PARTICIPANTE ${index + 1}`;
+    const score = formatRating(rating.scores?.[participant.id]);
+    const nameWidth = rect.width - 12;
+
     ctx.save();
-    ctx.shadowColor = 'rgba(0, 0, 0, 0.45)';
-    ctx.shadowBlur = 24;
-    ctx.fillStyle = themeColors.cardBg;
-    roundedRect(ctx, rect.x, rect.y, rect.width, rect.height, 28);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#ffffff';
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.9)';
+    ctx.shadowOffsetY = 3 * scale;
+    ctx.shadowBlur = 9 * scale;
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.55)';
+    ctx.lineJoin = 'round';
+
+    const nameSize = fitText(ctx, name, nameWidth, layout.nameSize, 20);
+    ctx.font = `800 ${nameSize}px Inter, Arial, sans-serif`;
+    ctx.lineWidth = nameSize * 0.1;
+    const nameY = rect.y + layout.nameSize / 2;
+    ctx.strokeText(name, centerX, nameY, nameWidth);
+    ctx.fillText(name, centerX, nameY, nameWidth);
+
+    ctx.font = `800 ${layout.scoreSize}px Inter, Arial, sans-serif`;
+    ctx.lineWidth = layout.scoreSize * 0.075;
+    const scoreY = rect.y + rect.height - layout.scoreSize / 2;
+    ctx.strokeText(score, centerX, scoreY);
+    ctx.fillText(score, centerX, scoreY);
+
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.55)';
+    ctx.shadowBlur = 16 * scale;
+    ctx.beginPath();
+    ctx.arc(centerX, centerY, radius, 0, Math.PI * 2);
+    ctx.fillStyle = participant.accent || '#1688ff';
     ctx.fill();
     ctx.shadowColor = 'transparent';
-    ctx.strokeStyle = accent;
-    ctx.lineWidth = 4;
-    roundedRect(ctx, rect.x + 2, rect.y + 2, rect.width - 4, rect.height - 4, 26);
-    ctx.stroke();
-
-    const compact = participants.length > 4;
-    const avatarX = compact ? rect.x + 24 : rect.x + (rect.width - layout.avatarSize) / 2;
-    const avatarY = compact ? rect.y + (rect.height - layout.avatarSize) / 2 : rect.y + 24;
-    const avatarRadius = layout.avatarSize / 2;
     ctx.beginPath();
-    ctx.arc(avatarX + avatarRadius, avatarY + avatarRadius, avatarRadius + 5, 0, Math.PI * 2);
-    ctx.fillStyle = accent;
-    ctx.fill();
-    ctx.save();
-    ctx.beginPath();
-    ctx.arc(avatarX + avatarRadius, avatarY + avatarRadius, avatarRadius, 0, Math.PI * 2);
+    ctx.arc(centerX, centerY, radius - ring, 0, Math.PI * 2);
     ctx.clip();
     const avatarImage = images[index];
     if (avatarImage) {
-      ctx.drawImage(avatarImage, avatarX, avatarY, layout.avatarSize, layout.avatarSize);
+      const { naturalWidth, naturalHeight } = avatarImage;
+      const side = Math.min(naturalWidth, naturalHeight);
+      const size = layout.avatarSize - ring * 2;
+      ctx.drawImage(
+        avatarImage, (naturalWidth - side) / 2, (naturalHeight - side) / 2, side, side,
+        centerX - size / 2, centerY - size / 2, size, size,
+      );
     } else {
       ctx.fillStyle = '#111827';
-      ctx.fillRect(avatarX, avatarY, layout.avatarSize, layout.avatarSize);
+      ctx.fill();
       ctx.fillStyle = '#ffffff';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
       ctx.font = `800 ${Math.round(layout.avatarSize * 0.42)}px Inter, Arial, sans-serif`;
-      ctx.fillText((participant.name || '?').trim().charAt(0).toUpperCase() || '?', avatarX + avatarRadius, avatarY + avatarRadius + 2);
-    }
-    ctx.restore();
-
-    const name = (participant.name || `Participante ${index + 1}`).trim().toUpperCase();
-    const score = formatRating(rating.scores?.[participant.id]);
-    ctx.textAlign = compact ? 'left' : 'center';
-    ctx.textBaseline = 'alphabetic';
-    ctx.fillStyle = '#ffffff';
-    if (compact) {
-      const textX = avatarX + layout.avatarSize + 22;
-      const nameSize = fitText(ctx, name, rect.x + rect.width - textX - 18, layout.nameSize, 19);
-      ctx.font = `800 ${nameSize}px Inter, Arial, sans-serif`;
-      ctx.fillText(name, textX, rect.y + 72);
-      ctx.font = `800 ${layout.scoreSize}px Inter, Arial, sans-serif`;
-      ctx.fillText(score, textX, rect.y + 137);
-    } else {
-      const nameSize = fitText(ctx, name, rect.width - 32, layout.nameSize, 20);
-      ctx.font = `800 ${nameSize}px Inter, Arial, sans-serif`;
-      ctx.fillText(name, rect.x + rect.width / 2, avatarY + layout.avatarSize + 48);
-      ctx.font = `800 ${layout.scoreSize}px Inter, Arial, sans-serif`;
-      ctx.fillText(score, rect.x + rect.width / 2, rect.y + rect.height - 26);
+      ctx.fillText(Array.from(participant.name?.trim() || '?')[0].toUpperCase(), centerX, centerY);
     }
     ctx.restore();
   });
@@ -340,12 +371,11 @@ export async function renderCollaborativeOverlay(
   const totalText = `TOTAL ${formatCollaborativeTotal(participants, rating.scores, rating.total)}`;
   const totalWidth = Math.max(390, Math.min(610, 210 + totalText.length * 25));
   const totalX = (EXPORT_W - totalWidth) / 2;
-  const totalHeight = layout.totalHeight || 98;
-  const totalY = Math.min(layout.totalY, EXPORT_H - totalHeight - 160);
+  const { totalHeight, totalY } = layout;
   const totalRadius = totalHeight / 2;
   ctx.save();
   ctx.shadowColor = themeColors.totalGlow;
-  ctx.shadowBlur = 28;
+  ctx.shadowBlur = 28 * scale;
   ctx.fillStyle = themeColors.totalBg;
   roundedRect(ctx, totalX, totalY, totalWidth, totalHeight, totalRadius);
   ctx.fill();
@@ -360,9 +390,4 @@ export async function renderCollaborativeOverlay(
   ctx.font = '800 46px Inter, Arial, sans-serif';
   ctx.fillText(totalText, EXPORT_W / 2, totalY + totalHeight / 2 + 2);
   ctx.restore();
-
-  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
-  canvas.width = 0;
-  canvas.height = 0;
-  return blob;
 }
